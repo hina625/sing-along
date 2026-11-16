@@ -27,7 +27,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" className="light" suppressHydrationWarning>
       <head>
         <link rel="stylesheet" href="/css/all.min.css" />
         <link rel="stylesheet" href="/css/quick-website.css" id="stylesheet" />
@@ -36,7 +36,7 @@ export default function RootLayout({
             the `class` from "dark" to "light" before React hydrates. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('singalong.theme');var c=document.documentElement.classList;if(t==='light'){c.remove('dark');c.add('light');}else{c.add('dark');}}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem('singalong.theme');var c=document.documentElement.classList;var d=t==='dark'||/^\\/(meeting\\/|whiteboard-embed)/.test(location.pathname);if(d){c.remove('light');c.add('dark');}else{c.remove('dark');c.add('light');}}catch(e){}})();`,
           }}
         />
       </head>

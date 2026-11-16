@@ -68,12 +68,15 @@ const Sidebar = () => {
       <div className="flex flex-col items-center gap-1 px-6 pt-5 pb-3 shrink-0">
         <Link href="/" className="flex flex-col items-center gap-1 w-full">
           <Image
-            src="/icons/full-logo.png"
-            width={88}
-            height={88}
-            alt="Sing Along logo"
+            src="/images/home/emblem.png"
+            width={72}
+            height={68}
+            alt="Sing Along Connect logo"
           />
-          <p className="text-[#16A34A] text-sm font-bold tracking-[0.25em] -mt-1 uppercase" style={{ fontFamily: "'Marcellus', serif" }}>Connect</p>
+          <p className="m-0 text-lg font-extrabold leading-none tracking-wide max-lg:hidden">
+            <span className="bg-gradient-to-b from-[#FF6A1A] to-[#D9280F] bg-clip-text text-transparent">SING ALONG</span>{' '}
+            <span className="bg-gradient-to-b from-[#F6B730] to-[#E2900C] bg-clip-text text-transparent">CONNECT</span>
+          </p>
         </Link>
       </div>
 
@@ -94,18 +97,20 @@ const Sidebar = () => {
               key={item.label}
               title={locked ? `Available on ${item.planFeature === 'analytics' ? 'Professional+' : 'paid plans'} — upgrade to unlock` : undefined}
               className={cn(
-                'flex gap-4 items-center p-3 rounded-lg justify-start',
+                'flex gap-4 items-center p-3 rounded-xl justify-start transition-colors',
                 {
-                  'bg-orange-500': isActive && !locked,
+                  // text-[#fff] (not text-white) so the light theme's text-white flip leaves it white
+                  'sidebar-link-active bg-gradient-to-b from-[#F7B52F] to-[#E08B0B] text-[#fff] shadow-[0_10px_24px_-10px_rgba(224,139,11,0.7)]': isActive && !locked,
+                  'hover:bg-[#E9A21B]/10': !isActive || locked,
                   'opacity-60': locked,
                 }
               )}
             >
-              <span className="text-white">
+              <span className={isActive && !locked ? 'text-[#fff]' : 'text-white'}>
                 {Icon}
               </span>
 
-              <p className="text-base text-white font-semibold flex items-center gap-2">
+              <p className={cn('text-base font-semibold flex items-center gap-2 m-0', isActive && !locked ? 'text-[#fff]' : 'text-white')}>
                 {label}
                 {locked && <Lock size={12} className="opacity-80" aria-label="Locked — upgrade required" />}
               </p>

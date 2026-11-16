@@ -1,6 +1,7 @@
 'use client'
-import Footer from '@/components/Footer'
-import Navbar2 from '@/components/Navbar2'
+import { CreditCard, Lock, ShieldCheck } from 'lucide-react'
+import { Gold, IconTile, Swoosh } from '@/components/home/HomeShared'
+import { PageHero, SitePage, cardCls, containerCls, sectionCls } from '@/components/home/SitePage'
 import { useToast } from '@/components/ui/use-toast'
 import { planslist } from '@/constants'
 import { useUser } from '@clerk/nextjs'
@@ -98,186 +99,134 @@ const page = ({searchParams}:props) => {
     }
   }
 
+  const fieldCls = 'block w-full rounded-xl border border-[#D5E1F2] bg-[#F8FBFF] px-[1rem] py-[0.875rem] text-base text-[#0B1C47] outline-none transition placeholder:text-[#9AA6BA] focus:border-[#E9A21B] focus:bg-white focus:ring-2 focus:ring-[#F2B035]/25'
+  const labelCls = 'mb-[0.5rem] block text-sm font-semibold text-[#0B1C47]'
+
   return (
-    <div className='zeeshan !bg-bg-dark min-h-screen'>
-      <Navbar2 />
-      <section className="slice !bg-bg-dark !pt-[10rem] md:!pt-[8rem] pb-12 antialiased relative overflow-hidden">
-        {/* Background Effects */}
-        <div className="light-ray-container opacity-20"></div>
-        <div className="pattern-bg absolute inset-0 opacity-10"></div>
+    <SitePage>
+      <PageHero
+        eyebrow="Secure checkout"
+        title={<>Complete Your <Gold>Purchase</Gold></>}
+        sub={currentPlan ? <>You&apos;re subscribing to the <b className="text-[#0B1C47]">{currentPlan.title}</b> plan.</> : 'Choose a plan to continue.'}
+      />
 
-        <div className='absolute bottom-1 left-1 z-0 hidden sm:block'>
-          <img src='/images/bottom-box-shape.png' alt="shape" />
-        </div>
-        <div className='absolute bottom-0 right-0 z-0 hidden sm:block'>
-          <img src='/images/bottom-line.png' alt="shape" />
-        </div>
-        <div className='absolute top-20 left-0 z-0 opacity-20 hidden sm:block'>
-          <img src='/images/left-plus.png' alt="shape" />
-        </div>
+      <section className={`${sectionCls} !pt-[1rem]`}>
+        <Swoosh corner="br" />
+        <div className={containerCls}>
+          <div className="mx-auto grid max-w-[1050px] grid-cols-1 items-start gap-[1.5rem] lg:grid-cols-[1.25fr_1fr]">
+            <form onSubmit={handlePayment} className={`${cardCls} space-y-5 p-[1.5rem] md:p-[2rem]`}>
+              <div className="flex items-center gap-[0.75rem] border-b border-[#E2EAF6] pb-[1rem]">
+                <IconTile size="sm"><CreditCard size={20} /></IconTile>
+                <h3 className="m-0 text-xl font-bold text-[#0B1C47]">Payment Details</h3>
+              </div>
 
-        <div className="relative z-10 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div>
-            <h2 className="main-header text-2xl sm:text-3xl lg:text-4xl mb-6 sm:mb-8">
-              Checkout
-            </h2>
+              <div>
+                <label htmlFor="card-number-input" className={labelCls}>Card Number*</label>
+                <input
+                  type="text"
+                  id="card-number-input"
+                  className={fieldCls}
+                  placeholder="xxxx-xxxx-xxxx-xxxx"
+                  required
+                  value={cardNumber}
+                  onChange={handleCardNumberChange}
+                />
+              </div>
 
-            <div className="mt-4 sm:mt-8 lg:flex lg:items-start lg:gap-12">
-              <form
-                onSubmit={handlePayment}
-                className="w-full card-awesome-black soft-glow !p-4 sm:!p-6 lg:max-w-xl"
-              >
-                <h3 className="text-lg sm:text-xl font-bold text-white border-b border-white/10 pb-3">Payment Details</h3>
-
-                <div className="col-span-2 sm:col-span-1">
-                  <label
-                    htmlFor="card-number-input"
-                    className="mb-1.5 block text-sm font-medium text-white/90"
-                  >
-                    Card Number*
+              <div className="grid grid-cols-2 gap-[1rem]">
+                <div>
+                  <label htmlFor="card-expiration-input" className={labelCls}>
+                    <span className="sm:hidden">Expiry*</span>
+                    <span className="hidden sm:inline">Expiration Date*</span>
                   </label>
                   <input
+                    id="card-expiration-input"
                     type="text"
-                    id="card-number-input"
-                    className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white placeholder-white/30 focus:border-deep-gold focus:ring-1 focus:ring-deep-gold outline-none transition-all"
-                    placeholder="xxxx-xxxx-xxxx-xxxx"
+                    className={fieldCls}
+                    placeholder="MM/YY"
                     required
-                    value={cardNumber}
-                    onChange={handleCardNumberChange}
+                    value={expire}
+                    onChange={handleExpiryDateChange}
                   />
                 </div>
-
-                <div className="grid grid-cols-2 gap-3 sm:gap-4">
-                  <div>
-                    <label
-                      htmlFor="card-expiration-input"
-                      className="mb-1.5 block text-sm font-medium text-white/90"
-                    >
-                      <span className="sm:hidden">Expiry*</span>
-                      <span className="hidden sm:inline">Expiration Date*</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="card-expiration-input"
-                        type="text"
-                        className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white placeholder-white/30 focus:border-deep-gold focus:ring-1 focus:ring-deep-gold outline-none transition-all"
-                        placeholder="MM/YY"
-                        required
-                        value={expire}
-                        onChange={handleExpiryDateChange}
-                      />
-                    </div>
-                  </div>
-                  
-                  <div>
-                    <label
-                      htmlFor="cvv-input"
-                      className="mb-1.5 flex items-center gap-1 text-sm font-medium text-white/90"
-                    >
-                      CVV*
-                    </label>
-                    <input
-                      type="number"
-                      id="cvv-input"
-                      className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white placeholder-white/30 focus:border-deep-gold focus:ring-1 focus:ring-deep-gold outline-none transition-all"
-                      placeholder="•••"
-                      required
-                      value={cvv}
-                      onChange={(e) => setCvv(e.target.value)}
-                      maxLength={3}
-                    />
-                  </div>
+                <div>
+                  <label htmlFor="cvv-input" className={labelCls}>CVV*</label>
+                  <input
+                    type="number"
+                    id="cvv-input"
+                    className={fieldCls}
+                    placeholder="•••"
+                    required
+                    value={cvv}
+                    onChange={(e) => setCvv(e.target.value)}
+                    maxLength={3}
+                  />
                 </div>
+              </div>
 
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="btn-primary-worship w-full py-3.5 text-base sm:text-lg"
-                >
-                  {loading ? 'Processing...' : `Pay $${currentPlan?.price || 0}.00 Now`}
-                </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="home-gold-btn flex w-full items-center justify-center gap-[0.75rem] rounded-full py-[0.875rem] text-lg font-semibold disabled:opacity-70"
+              >
+                <Lock size={20} />
+                {loading ? 'Processing...' : `Pay $${currentPlan?.price || 0}.00 Now`}
+              </button>
 
-                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3 sm:p-4">
-                  <div className="flex items-center justify-center gap-2 text-emerald-400">
-                    <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-                      <path fillRule="evenodd" d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z" clipRule="evenodd" />
-                    </svg>
-                    <span className="text-xs font-bold uppercase tracking-wider">Secure Checkout</span>
-                  </div>
-                  <p className="mt-2 text-center text-xs text-white/60 leading-relaxed">
-                    Your information is protected with <span className="text-white/85 font-semibold">256-bit SSL encryption</span>. Card details are tokenized by our payment gateway and are never stored on our servers.
+              <div className="rounded-2xl border border-[#F4D08A] bg-gradient-to-b from-[#FFFBF1] to-white p-[1rem]">
+                <div className="flex items-center justify-center gap-2 text-[#0B1C47]">
+                  <ShieldCheck size={18} className="text-[#E9A21B]" />
+                  <span className="text-xs font-bold uppercase tracking-[0.18em]">Secure Checkout</span>
+                </div>
+                <p className="m-0 mt-[0.5rem] text-center text-sm leading-relaxed text-[#5B6880]">
+                  Your information is protected with <span className="font-semibold text-[#0B1C47]">256-bit SSL encryption</span>. Card details are tokenized by our payment gateway and are never stored on our servers.
+                </p>
+                <div className="mt-[0.75rem] flex flex-col items-center gap-2 border-t border-[#F4E2B8] pt-[0.75rem] text-center sm:flex-row sm:justify-center sm:gap-3">
+                  <img
+                    src="/images/an.svg"
+                    alt="Authorize.Net — Secure Payment Processor"
+                    className="logo-an h-7 w-auto shrink-0"
+                  />
+                  <p className="m-0 text-sm text-[#5B6880]">
+                    Secure payments powered by <span className="font-bold text-[#E2900C]">Authorize.Net</span>
                   </p>
-                  <div className="mt-3 flex flex-col items-center text-center gap-2 pt-3 border-t border-white/10 sm:flex-row sm:justify-center sm:gap-3">
-                    <img
-                      src="/images/an.svg"
-                      alt="Authorize.Net — Secure Payment Processor"
-                      className="logo-an h-7 w-auto shrink-0"
-                    />
-                    <p className="text-xs text-white/60">
-                      Secure payments powered by <span className="text-deep-gold font-semibold">Authorize.Net</span>
-                    </p>
+                </div>
+              </div>
+            </form>
+
+            <div className="space-y-[1.5rem]">
+              <div className={`${cardCls} p-[1.5rem] md:p-[2rem]`}>
+                <h3 className="m-0 border-b border-[#E2EAF6] pb-[1rem] text-xl font-bold text-[#0B1C47]">Order Summary</h3>
+                <div className="mt-[1rem] space-y-3 text-base">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#5B6880]">Selected Plan</span>
+                    <span className="font-semibold uppercase text-[#0B1C47]">{currentPlan?.title || 'None'}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#5B6880]">Base Price</span>
+                    <span className="font-medium text-[#0B1C47]">${(currentPlan?.price || 0) + (currentPlan?.saving || 0)}.00</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#5B6880]">Savings</span>
+                    <span className="font-medium text-emerald-600">-${currentPlan?.saving || 0}.00</span>
+                  </div>
+                  <div className="mt-[0.5rem] flex items-center justify-between border-t border-[#E2EAF6] pt-[1rem]">
+                    <span className="text-xl font-bold text-[#0B1C47]">Total</span>
+                    <span className="home-gold-text text-3xl font-extrabold">${currentPlan?.price || 0}.00</span>
                   </div>
                 </div>
-              </form>
+              </div>
 
-              <div className="mt-6 sm:mt-8 grow lg:mt-0">
-                <div className="space-y-3 card-awesome-black !p-4 sm:!p-6 w-full lg:max-w-md">
-                  <h3 className="text-lg sm:text-xl font-bold text-white border-b border-white/10 pb-2 whitespace-nowrap">Order Summary</h3>
-
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-white/60">Selected Plan</span>
-                      <span className="text-white font-semibold uppercase">{currentPlan?.title || 'None'}</span>
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <span className="text-white/60">Base Price</span>
-                      <span className="text-white font-medium">
-                        ${(currentPlan?.price || 0) + (currentPlan?.saving || 0)}.00
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <span className="text-white/60">Savings</span>
-                      <span className="text-green-500 font-medium">
-                        -${currentPlan?.saving || 0}.00
-                      </span>
-                    </div>
-
-                    <div className="pt-3 mt-1 border-t border-white/10 flex items-center justify-between">
-                      <span className="text-lg sm:text-xl font-bold text-white">Total</span>
-                      <span className="text-xl sm:text-2xl font-bold text-gradient">
-                        ${currentPlan?.price || 0}.00
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-8 flex items-center justify-center gap-6 opacity-60">
-                  <img
-                    className="logo-brand h-8 w-auto"
-                    src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/paypal.svg"
-                    alt="paypal"
-                  />
-                  <img
-                    className="logo-brand h-8 w-auto"
-                    src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/visa.svg"
-                    alt="visa"
-                  />
-                  <img
-                    className="logo-brand h-8 w-auto"
-                    src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/mastercard.svg"
-                    alt="mastercard"
-                  />
-                </div>
+              <div className="flex items-center justify-center gap-6">
+                <img className="logo-brand h-8 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/paypal.svg" alt="paypal" />
+                <img className="logo-brand h-8 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/visa.svg" alt="visa" />
+                <img className="logo-brand h-8 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/mastercard.svg" alt="mastercard" />
               </div>
             </div>
           </div>
         </div>
       </section>
-      <Footer />
-    </div>
-
+    </SitePage>
   )
 }
 

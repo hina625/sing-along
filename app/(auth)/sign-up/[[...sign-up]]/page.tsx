@@ -2,6 +2,7 @@
 
 import { SignUp } from "@clerk/nextjs";
 import { useState, useEffect } from "react";
+import AuthShell, { clerkAppearance } from "@/components/home/AuthShell";
 
 export default function SignUpPage() {
   const [isMounted, setIsMounted] = useState(false);
@@ -13,9 +14,8 @@ export default function SignUpPage() {
   if (!isMounted) return null;
 
   return (
-    <main className="flex h-screen w-full items-center justify-center">
-      <SignUp />
-    </main>
+    <AuthShell>
+      <SignUp appearance={clerkAppearance} />
+    </AuthShell>
   );
 }
-

@@ -3,7 +3,9 @@ import { IRoomDetails } from '@/components/CallList';
 import axios from 'axios';
 import { useRouter } from 'next/navigation';
 import React, { useCallback, useEffect, useState } from 'react'
-import { CalendarIcon } from "lucide-react"
+import { ArrowRight, CalendarIcon, Search } from "lucide-react"
+import { Gold, Swoosh } from '@/components/home/HomeShared'
+import { PageHero, SitePage, cardCls, containerCls, sectionCls } from '@/components/home/SitePage'
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import Link from 'next/link';
@@ -103,75 +105,96 @@ const page = () => {
     getPublicRooms();
   }, [])
 
+  // Homepage search box links here as /meetings?q=...
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    setQuery(new URLSearchParams(window.location.search).get('q')?.trim().toLowerCase() || '')
+  }, [])
+
+  const visibleRooms = (publicRooms || []).filter((room) =>
+    !query ||
+    room.description?.toLowerCase().includes(query) ||
+    room.user?.name?.toLowerCase().includes(query)
+  )
+
+
+  const [draft, setDraft] = useState('')
+  useEffect(() => { setDraft(query) }, [query])
 
   return (
-    <section className='min-h-screen bg-background-4 p-4 md:p-6 relative overflow-x-hidden'>
-      <div className='absolute top-1 left-1 z-0'>
-        <img src='/images/left-plus.png' />
-      </div>
-      <div className='absolute bottom-0 right-0 z-0'>
-        <img src='/images/bottom-line.png' />
-      </div>
-      <h1 className='text-white text-center font-bold mb-10 mt-5 text-3xl md:text-5xl lg:text-6xl'>Public Meetings</h1>
-      <div className='flex items-center justify-center flex-wrap gap-5'>
-        {
-          publicRooms && publicRooms.map((room: IRoomDetails, idex: number) => (
-            <div className="w-full max-w-[21rem] min-h-[29rem] bg-background-3 rounded-lg shadow text-white relative z-50">
-              <div className='flex items-center justify-center p-1'>
+    <SitePage>
+      <PageHero
+        eyebrow="Latest public meetings"
+        title={<>Join Upcoming <Gold>Public Meetings</Gold></>}
+        sub="We offer both Public and Private meetings. Only Public meetings (live and scheduled) will be shown here so everyone can join and be part of the conversation."
+      >
+        <form
+          onSubmit={(e) => { e.preventDefault(); setQuery(draft.trim().toLowerCase()) }}
+          className="mx-auto mt-[2rem] flex max-w-[760px] items-center gap-3 rounded-2xl border border-[#DCE6F4] bg-white p-[0.5rem] pl-[1.25rem] text-left shadow-[0_14px_30px_-20px_rgba(11,28,71,0.45)]"
+        >
+          <Search size={24} className="shrink-0 text-[#5B6880]" />
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Search public meetings by topic, host, or keyword..."
+            className="min-w-0 flex-1 border-none bg-transparent py-[0.5rem] text-base text-[#0B1C47] outline-none placeholder:text-[#7A869B]"
+          />
+          <button type="submit" className="rounded-xl bg-[#0B1C40] px-[1.5rem] py-[0.75rem] text-base font-semibold text-white transition hover:bg-[#13306B]">
+            Search
+          </button>
+        </form>
+      </PageHero>
 
-                <img className="rounded-t-lg w-full h-[17rem] object-cover" src={room.image?.url || fallbackImage} alt="" />
-              </div>
-
-              <div className="px-3 py-2">
-                <div className='flex items-center justify-between'>
-                  <div className='flex items-center gap-3 mb-3'>
-                    <Avatar>
-                      <AvatarImage src={room.user?.avatar} alt={room.user?.name} />
-                      <AvatarFallback>{room.user?.name.slice(0, 1).toUpperCase()}</AvatarFallback>
-                    </Avatar>
-                    <h2 className='font-medium'>{room.user?.name}</h2>
+      <section className={`${sectionCls} !pt-[1rem]`}>
+        <Swoosh corner="br" />
+        <div className={containerCls}>
+          {visibleRooms.length > 0 ? (
+            <div className="grid grid-cols-1 gap-[1.5rem] sm:grid-cols-2 lg:grid-cols-3">
+              {visibleRooms.map((room: IRoomDetails) => {
+                const canJoin = isOneHourLeft(room.scheduleTime as string)
+                return (
+                  <div key={room._id} className={`${cardCls} flex flex-col overflow-hidden`}>
+                    <img className="h-[220px] w-full object-cover" src={room.image?.url || fallbackImage} alt="" />
+                    <div className="flex flex-1 flex-col p-[1.25rem]">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Avatar>
+                            <AvatarImage src={room.user?.avatar} alt={room.user?.name} />
+                            <AvatarFallback>{room.user?.name.slice(0, 1).toUpperCase()}</AvatarFallback>
+                          </Avatar>
+                          <h2 className="m-0 truncate text-base font-semibold text-[#0B1C47]">{room.user?.name}</h2>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-[#FFF1D0] px-[0.75rem] py-[0.25rem] text-xs font-semibold text-[#B7700A]">
+                          <CountdownTimer startTime={room.scheduleTime as string} />
+                        </span>
+                      </div>
+                      <p className="m-0 mt-[0.75rem] flex-1 text-sm leading-relaxed text-[#2B3A55]">{room.description?.slice(0, 100)}</p>
+                      {canJoin ? (
+                        <Link href={`/meeting/${room._id}`} className="home-gold-btn mt-[1.25rem] inline-flex items-center justify-center gap-2 self-start rounded-full px-[1.5rem] py-[0.625rem] text-sm font-semibold">
+                          Join Now <ArrowRight size={16} />
+                        </Link>
+                      ) : (
+                        <span className="mt-[1.25rem] inline-flex cursor-not-allowed items-center gap-2 self-start rounded-full border-2 border-[#D5E1F2] px-[1.5rem] py-[0.5rem] text-sm font-semibold text-[#9AA6BA]" title="Opens one hour before the start time">
+                          Join Now <ArrowRight size={16} />
+                        </span>
+                      )}
+                    </div>
                   </div>
-
-                  <p className="mb-3 font-light text-gray-50 my-2 mx-1 opacity-70"><CountdownTimer startTime={room.scheduleTime as string} /></p>
-                </div>
-                <p className="mb-3 font-normal text-gray-50 my-2 mx-1">{room.description?.slice(0, 100)}</p>
-                <button disabled={!isOneHourLeft(room.scheduleTime as string)} className='disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer'>
-                  {
-                    isOneHourLeft(room.scheduleTime as string) &&
-                    <Link href={`/meeting/${room._id}`} className="inline-flex items-center px-3 py-2 text-sm font-medium text-center text-white bg-foregroud-primary rounded-lg  outline-none">
-                      JOIN NOW
-                      <svg className="rtl:rotate-180 w-3.5 h-3.5 ms-2" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 10">
-                        <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M1 5h12m0 0L9 1m4 4L9 9" />
-                      </svg>
-                    </Link>
-                  }
-
-                  {
-                    !isOneHourLeft(room.scheduleTime as string) &&
-                    <span className="inline-flex items-center px-3 py-2 text-sm font-medium text-center text-white bg-foregroud-primary rounded-lg  outline-none">
-                      JOIN NOW
-                      <svg className="rtl:rotate-180 w-3.5 h-3.5 ms-2" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 10">
-                        <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M1 5h12m0 0L9 1m4 4L9 9" />
-                      </svg>
-                    </span>
-                  }
-                </button>
-              </div>
+                )
+              })}
             </div>
-          ))
-        }
-
-
-        {
-          publicRooms.length == 0 &&
-          <div className='flex items-center justify-center h-[60vh]'>
-            <h2 className='text-white/90 text-4xl'>No Previous meetings</h2>
-          </div>
-        }
-
-      </div>
-    </section>
-
+          ) : (
+            <div className={`${cardCls} mx-auto max-w-[640px] p-[2.5rem] text-center`}>
+              <CalendarIcon size={44} strokeWidth={1.6} className="mx-auto text-[#E9A21B]" />
+              <h2 className="m-0 mt-[1rem] text-2xl font-bold text-[#0B1C47]">
+                {query ? `No public meetings match "${query}"` : 'No public meetings scheduled right now'}
+              </h2>
+              <p className="m-0 mt-[0.5rem] text-base text-[#5B6880]">Check back soon, or host your own from the dashboard.</p>
+            </div>
+          )}
+        </div>
+      </section>
+    </SitePage>
   )
 }
 

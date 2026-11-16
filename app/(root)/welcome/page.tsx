@@ -8,6 +8,7 @@ import { Mic2, Briefcase, Users, ArrowRight, Check, Sparkles } from 'lucide-reac
 import Loader from '@/components/Loader';
 import { WorkspaceContext } from '@/providers/WorkspaceProvider';
 import { useToast } from '@/components/ui/use-toast';
+import { homeFont } from '@/components/home/HomeShared';
 
 type Mode = 'worship' | 'business' | 'community';
 
@@ -122,8 +123,7 @@ const WelcomePage = () => {
   if (!isLoaded || loading) return <Loader />;
 
   return (
-    <div className="welcome-page">
-      <div className="light-ray-container" aria-hidden />
+    <div className={`welcome-page home-v2 ${homeFont.variable}`}>
 
       <div className="welcome-inner">
         <div className="welcome-head">
@@ -153,7 +153,7 @@ const WelcomePage = () => {
                 onClick={() => setSelected(card.mode)}
                 aria-pressed={active}
               >
-                <div className="welcome-card-emoji">{card.emoji}</div>
+                <div className="welcome-card-emoji" aria-hidden>{card.icon}</div>
                 <h3 className="welcome-card-title">{card.title}</h3>
                 <p className="welcome-card-pitch">{card.pitch}</p>
                 {active && <span className="welcome-card-check"><Check size={14} /> Selected</span>}
@@ -177,7 +177,7 @@ const WelcomePage = () => {
         </div>
 
         <div className="welcome-actions">
-          <button type="button" onClick={submit} disabled={creating || !name.trim()} className="hero-start-worship welcome-cta">
+          <button type="button" onClick={submit} disabled={creating || !name.trim()} className="home-gold-btn welcome-cta">
             {creating
               ? 'Creating…'
               : isAddingAnother ? 'Create workspace' : 'Create my space'} <ArrowRight size={20} />

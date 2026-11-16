@@ -13,8 +13,9 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import MeetingModal from '@/components/MeetingModal'
-import Navbar from '@/components/Navbar';
-import Sidebar from '@/components/Sidebar';
+import { Heart, ShieldCheck } from 'lucide-react'
+import { Gold, Swoosh } from '@/components/home/HomeShared'
+import { PageHero, SitePage, cardCls, containerCls, sectionCls } from '@/components/home/SitePage'
 
 
 interface props {
@@ -148,262 +149,171 @@ const page = ({ searchParams }: props) => {
     }
   }
 
+  const fieldCls = 'block w-full rounded-xl border border-[#D5E1F2] bg-[#F8FBFF] px-[1rem] py-[0.75rem] text-base text-[#0B1C47] outline-none transition placeholder:text-[#9AA6BA] focus:border-[#E9A21B] focus:bg-white focus:ring-2 focus:ring-[#F2B035]/25'
+  const labelCls = 'mb-[0.5rem] block text-sm font-semibold text-[#0B1C47]'
+
   return (
-    <main className="relative">
-      <Navbar />
+    <SitePage>
+      <PageHero
+        eyebrow="Partner with us"
+        title={<>Partner <Gold>with Us</Gold></>}
+        sub="Your partnership keeps this community growing."
+      />
 
-      <div className="flex">
-        <Sidebar />
-
-        <section className="flex min-h-screen flex-1 flex-col px-6 pb-6 pt-48 lg:pt-44 max-md:pb-14 sm:px-14 bg-background-4 relative overflow-x-hidden">
-          <img src='/images/golden-pattern.png' className='absolute top-0 left-[50%] -translate-x-[50%] z-1 h-[40rem] max-w-none opacity-40' />
-          
-          <div className="w-full z-20 mt-4 md:mt-8">
-            <div className="mx-auto max-w-5xl">
-              <div className="flex items-center justify-between mb-8">
-                <h2 className="text-3xl md:text-5xl font-bold text-white">
-                  Partner with Us
-                </h2>
-                <div className="hidden md:block">
-                   <p className="text-white/60 text-sm">Your partnership keeps this community growing.</p>
+      <section className={`${sectionCls} !pt-[1rem]`}>
+        <Swoosh corner="br" />
+        <div className={containerCls}>
+          <div className="mx-auto grid max-w-[1100px] grid-cols-1 items-start gap-[1.5rem] lg:grid-cols-[1.3fr_1fr]">
+            <form onSubmit={handlePayment} className={`${cardCls} space-y-4 p-[1.5rem] md:p-[2rem]`}>
+              <div className="grid grid-cols-2 gap-[1rem]">
+                <div>
+                  <label className={labelCls}>First Name*</label>
+                  <input type="text" className={fieldCls} placeholder="First Name" required value={firstname} onChange={(e) => setFirstName(e.target.value)} />
+                </div>
+                <div>
+                  <label className={labelCls}>Last Name*</label>
+                  <input type="text" className={fieldCls} placeholder="Last Name" required value={lastname} onChange={(e) => setLastName(e.target.value)} />
                 </div>
               </div>
 
-              <div className="mt-6 sm:mt-8 lg:flex lg:items-start lg:gap-12">
-                <form
-                  onSubmit={handlePayment}
-                  className="w-full rounded-2xl bg-background-3/40 backdrop-blur-xl border border-white/10 p-5 shadow-2xl sm:p-6 lg:max-w-xl lg:p-8 card-premium"
-                >
-                  <div className="mb-4 grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-white/80">
-                        First Name*
-                      </label>
-                      <input
-                        type="text"
-                        className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none transition-all"
-                        placeholder="First Name"
-                        required
-                        value={firstname}
-                        onChange={(e) => setFirstName(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-white/80">
-                        Last Name*
-                      </label>
-                      <input
-                        type="text"
-                        className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none transition-all"
-                        placeholder="Last Name"
-                        required
-                        value={lastname}
-                        onChange={(e) => setLastName(e.target.value)}
-                      />
-                    </div>
-                  </div>
+              <div>
+                <label className={labelCls}>Email Address*</label>
+                <input type="email" className={fieldCls} placeholder="email@example.com" required value={email} onChange={(e) => setEmail(e.target.value)} />
+              </div>
 
-                  <div className="mb-4">
-                    <label className="mb-2 block text-sm font-medium text-white/80">
-                      Email Address*
-                    </label>
-                    <input
-                      type="email"
-                      className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none transition-all"
-                      placeholder="email@example.com"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                    />
-                  </div>
+              <div>
+                <label className={labelCls}>Physical Address*</label>
+                <input type="text" className={fieldCls} placeholder="Your Address" required value={address} onChange={(e) => setAddress(e.target.value)} />
+              </div>
 
-                  <div className="mb-4">
-                    <label className="mb-2 block text-sm font-medium text-white/80">
-                      Physical Address*
-                    </label>
-                    <input
-                      type="text"
-                      className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none transition-all"
-                      placeholder="Your Address"
-                      required
-                      value={address}
-                      onChange={(e) => setAddress(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="mb-4">
-                    <label className="mb-2 block text-sm font-medium text-white/80">
-                      Amount ($)*
-                    </label>
-                    <div className="relative">
-                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-white/50">$</span>
-                      <input
-                        type="number"
-                        className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 pl-8 text-sm text-white placeholder-white/30 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none transition-all"
-                        placeholder="0.00"
-                        min={5}
-                        required
-                        value={donationAmount}
-                        onChange={(e) => setdonationAmount(+e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* === Recurring toggle === */}
-                  <div className="mb-4 rounded-xl border border-white/10 bg-white/5 p-4">
-                    <label className="flex items-center gap-3 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={isRecurring}
-                        onChange={(e) => setIsRecurring(e.target.checked)}
-                        className="h-4 w-4 accent-orange-500"
-                      />
-                      <span className="text-white/90 text-sm font-medium">Make this a recurring contribution</span>
-                    </label>
-                    {isRecurring && (
-                      <div className="mt-4 grid grid-cols-3 gap-2">
-                        {(['weekly', 'monthly', 'yearly'] as const).map((freq) => (
-                          <button
-                            type="button"
-                            key={freq}
-                            onClick={() => setFrequency(freq)}
-                            className={`py-2 px-3 rounded-lg text-sm font-semibold transition-all border ${
-                              frequency === freq
-                                ? 'bg-gradient-to-r from-[#5A2D82] to-[#D4AF37] text-white border-transparent shadow-md'
-                                : 'bg-white/5 text-white/70 border-white/10 hover:bg-white/10'
-                            }`}
-                          >
-                            {freq[0].toUpperCase() + freq.slice(1)}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {isRecurring && (
-                      <p className="mt-3 text-xs text-white/55 italic">
-                        ${donationAmount} will be charged every {frequency === 'monthly' ? 'month' : frequency === 'weekly' ? 'week' : 'year'} until you cancel. Cancel any time from your dashboard.
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="mb-4">
-                    <label className="mb-2 block text-sm font-medium text-white/80">
-                      Card Number*
-                    </label>
-                    <input
-                      type="text"
-                      className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none transition-all"
-                      placeholder="xxxx-xxxx-xxxx-xxxx"
-                      required
-                      value={cardNumber}
-                      onChange={handleCardNumberChange}
-                    />
-                  </div>
-
-                  <div className="mb-6 grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-white/80">
-                        Expiration (MM/YY)*
-                      </label>
-                      <input
-                        type="text"
-                        className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none transition-all"
-                        placeholder="12/25"
-                        required
-                        value={expire}
-                        onChange={handleExpiryDateChange}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-white/80">
-                        CVV*
-                      </label>
-                      <input
-                        type="number"
-                        className="block w-full rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none transition-all"
-                        placeholder="•••"
-                        required
-                        value={cvv}
-                        onChange={(e) => setCvv(e.target.value)}
-                        maxLength={3}
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    disabled={loading}
-                    type="submit"
-                    className="w-full py-4 rounded-xl bg-gradient-to-r from-orange-600 to-orange-400 text-white font-bold text-lg shadow-lg hover:shadow-orange-500/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {loading ? (
-                      <span className="flex items-center justify-center gap-2">
-                        <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                        </svg>
-                        Processing...
-                      </span>
-                    ) : isRecurring ? `Partner ${frequency[0].toUpperCase() + frequency.slice(1)}` : 'Partner with Us'}
-                  </button>
-
-                  <div className="relative my-6 flex items-center">
-                    <div className="flex-grow border-t border-white/10"></div>
-                    <span className="mx-4 text-xs font-bold text-white/30 uppercase tracking-widest">or</span>
-                    <div className="flex-grow border-t border-white/10"></div>
-                  </div>
-
-                  <Select value={paymentMethod} onValueChange={(value) => setPaymentMethod(value as 'cash'|'zelle'|'venmo')}>
-                    <SelectTrigger className="w-full h-12 rounded-xl bg-white/5 border-white/10 text-white focus:ring-orange-500">
-                      <SelectValue placeholder="Other Payment Methods" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-background-3 border-white/10 text-white">
-                      <SelectItem value="cash">Cash App</SelectItem>
-                      <SelectItem value="zelle">Zelle</SelectItem>
-                      <SelectItem value="venmo">Venmo</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </form>
-
-                <div className="mt-8 grow lg:mt-0 lg:sticky lg:top-24 lg:self-start">
-                  <div className="rounded-2xl bg-gradient-to-br from-orange-600/20 to-orange-400/5 border border-white/10 p-6 lg:p-8 shadow-xl">
-                    <h3 className="text-xl font-bold text-white mb-4">Our Mission</h3>
-                    <p className="text-white/80 leading-relaxed italic">
-                      "Join us in sustaining and expanding this important work. Your partnership not only supports our community but also empowers us to reach more people with our message of hope and connection. Together, we can make a lasting impact."
-                    </p>
-                  </div>
-
-                  <div className="mt-6 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4">
-                    <div className="flex items-center gap-2 text-emerald-400">
-                      <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-                        <path fillRule="evenodd" d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z" clipRule="evenodd" />
-                      </svg>
-                      <span className="text-xs font-bold uppercase tracking-wider">Secure Checkout</span>
-                    </div>
-                    <p className="mt-2 text-xs text-white/60 leading-relaxed">
-                      Your information is protected with <span className="text-white/85 font-semibold">256-bit SSL encryption</span>. Card details are tokenized by our payment gateway and are never stored on our servers.
-                    </p>
-                    <div className="mt-3 flex flex-col items-center text-center gap-2 pt-3 border-t border-white/10 sm:flex-row sm:text-left sm:gap-3">
-                      <img
-                        src="/images/an.svg"
-                        alt="Authorize.Net — Secure Payment Processor"
-                        className="logo-an h-6 w-auto shrink-0"
-                      />
-                      <p className="text-xs text-white/60">
-                        Secure payments powered by <span className="text-orange-400 font-semibold">Authorize.Net</span>
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 grid grid-cols-3 gap-6 items-center opacity-70 hover:opacity-100 transition-opacity">
-                    <img className="logo-brand h-6 w-auto mx-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/paypal.svg" alt="PayPal" />
-                    <img className="logo-brand h-6 w-auto mx-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/visa.svg" alt="Visa" />
-                    <img className="logo-brand h-6 w-auto mx-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/mastercard.svg" alt="Mastercard" />
-                  </div>
+              <div>
+                <label className={labelCls}>Amount ($)*</label>
+                <div className="relative">
+                  <span className="absolute left-[1rem] top-1/2 -translate-y-1/2 font-semibold text-[#5B6880]">$</span>
+                  <input type="number" className={`${fieldCls} !pl-[2rem]`} placeholder="0.00" min={5} required value={donationAmount} onChange={(e) => setdonationAmount(+e.target.value)} />
                 </div>
+              </div>
+
+              {/* === Recurring toggle === */}
+              <div className="rounded-2xl border border-[#E2EAF6] bg-[#F8FBFF] p-[1rem]">
+                <label className="flex cursor-pointer select-none items-center gap-3">
+                  <input type="checkbox" checked={isRecurring} onChange={(e) => setIsRecurring(e.target.checked)} className="h-4 w-4 accent-[#E9A21B]" />
+                  <span className="text-sm font-semibold text-[#0B1C47]">Make this a recurring contribution</span>
+                </label>
+                {isRecurring && (
+                  <div className="mt-[1rem] grid grid-cols-3 gap-2">
+                    {(['weekly', 'monthly', 'yearly'] as const).map((freq) => (
+                      <button
+                        type="button"
+                        key={freq}
+                        onClick={() => setFrequency(freq)}
+                        className={`rounded-full px-[0.75rem] py-[0.5rem] text-sm font-semibold transition ${frequency === freq
+                          ? 'home-gold-btn'
+                          : 'border-2 border-[#D5E1F2] bg-white text-[#0B1C47] hover:border-[#F2B035]'
+                          }`}
+                      >
+                        {freq[0].toUpperCase() + freq.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {isRecurring && (
+                  <p className="m-0 mt-[0.75rem] text-xs italic text-[#5B6880]">
+                    ${donationAmount} will be charged every {frequency === 'monthly' ? 'month' : frequency === 'weekly' ? 'week' : 'year'} until you cancel. Cancel any time from your dashboard.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className={labelCls}>Card Number*</label>
+                <input type="text" className={fieldCls} placeholder="xxxx-xxxx-xxxx-xxxx" required value={cardNumber} onChange={handleCardNumberChange} />
+              </div>
+
+              <div className="grid grid-cols-2 gap-[1rem]">
+                <div>
+                  <label className={labelCls}>Expiration (MM/YY)*</label>
+                  <input type="text" className={fieldCls} placeholder="12/25" required value={expire} onChange={handleExpiryDateChange} />
+                </div>
+                <div>
+                  <label className={labelCls}>CVV*</label>
+                  <input type="number" className={fieldCls} placeholder="•••" required value={cvv} onChange={(e) => setCvv(e.target.value)} maxLength={3} />
+                </div>
+              </div>
+
+              <button
+                disabled={loading}
+                type="submit"
+                className="home-gold-btn flex w-full items-center justify-center gap-2 rounded-full py-[0.875rem] text-lg font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loading ? (
+                  <>
+                    <svg className="h-5 w-5 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    Processing...
+                  </>
+                ) : (
+                  <><Heart size={20} fill="currentColor" /> {isRecurring ? `Partner ${frequency[0].toUpperCase() + frequency.slice(1)}` : 'Partner with Us'}</>
+                )}
+              </button>
+
+              <div className="flex items-center py-[0.25rem]">
+                <div className="flex-grow border-t border-[#E2EAF6]"></div>
+                <span className="mx-[1rem] text-xs font-bold uppercase tracking-widest text-[#9AA6BA]">or</span>
+                <div className="flex-grow border-t border-[#E2EAF6]"></div>
+              </div>
+
+              <Select value={paymentMethod} onValueChange={(value) => setPaymentMethod(value as 'cash' | 'zelle' | 'venmo')}>
+                <SelectTrigger className="h-12 w-full rounded-full border-2 !border-[#0B1C47] !bg-white px-[1.25rem] font-semibold text-[#0B1C47] focus:ring-[#F2B035]">
+                  <SelectValue placeholder="Other Payment Methods" />
+                </SelectTrigger>
+                <SelectContent className="!border-[#E2EAF6] !bg-white text-[#0B1C47]">
+                  <SelectItem value="cash">Cash App</SelectItem>
+                  <SelectItem value="zelle">Zelle</SelectItem>
+                  <SelectItem value="venmo">Venmo</SelectItem>
+                </SelectContent>
+              </Select>
+            </form>
+
+            <div className="space-y-[1.5rem] lg:sticky lg:top-24">
+              <div className="relative overflow-hidden rounded-[26px] bg-gradient-to-br from-[#0B2563] via-[#0B1C47] to-[#0A1638] p-[1.75rem] shadow-[0_24px_50px_-28px_rgba(11,28,71,0.8)] md:p-[2rem]">
+                <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[#F2B035]/20 blur-3xl" />
+                <h3 className="m-0 text-xl font-bold !text-white">Our <span className="text-[#F5B82E]">Mission</span></h3>
+                <p className="m-0 mt-[1rem] text-base italic leading-relaxed text-white/85">
+                  &ldquo;Join us in sustaining and expanding this important work. Your partnership not only supports our community but also empowers us to reach more people with our message of hope and connection. Together, we can make a lasting impact.&rdquo;
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-[#F4D08A] bg-gradient-to-b from-[#FFFBF1] to-white p-[1rem]">
+                <div className="flex items-center gap-2 text-[#0B1C47]">
+                  <ShieldCheck size={18} className="text-[#E9A21B]" />
+                  <span className="text-xs font-bold uppercase tracking-[0.18em]">Secure Checkout</span>
+                </div>
+                <p className="m-0 mt-[0.5rem] text-sm leading-relaxed text-[#5B6880]">
+                  Your information is protected with <span className="font-semibold text-[#0B1C47]">256-bit SSL encryption</span>. Card details are tokenized by our payment gateway and are never stored on our servers.
+                </p>
+                <div className="mt-[0.75rem] flex flex-col items-center gap-2 border-t border-[#F4E2B8] pt-[0.75rem] text-center sm:flex-row sm:gap-3 sm:text-left">
+                  <img
+                    src="/images/an.svg"
+                    alt="Authorize.Net — Secure Payment Processor"
+                    className="logo-an h-6 w-auto shrink-0"
+                  />
+                  <p className="m-0 text-sm text-[#5B6880]">
+                    Secure payments powered by <span className="font-bold text-[#E2900C]">Authorize.Net</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 items-center gap-6">
+                <img className="logo-brand mx-auto h-6 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/paypal.svg" alt="PayPal" />
+                <img className="logo-brand mx-auto h-6 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/visa.svg" alt="Visa" />
+                <img className="logo-brand mx-auto h-6 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/mastercard.svg" alt="Mastercard" />
               </div>
             </div>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
       <MeetingModal
         isOpen={!!paymentMethod}
@@ -420,7 +330,7 @@ const page = ({ searchParams }: props) => {
            <p className="text-sm text-white/40">Please screenshot your payment for confirmation.</p>
          </div>
       </MeetingModal>
-    </main>
+    </SitePage>
   )
 }
 

@@ -6,12 +6,18 @@ import { useParams, useRouter } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import { useEffect, useState } from 'react';
 import Loader from '@/components/Loader';
+import AuthShell from '@/components/home/AuthShell';
 
 interface InvitePreview {
   invite: { email: string; role: string; expiresAt: string };
   workspace: { _id: string; name: string; slug: string; mode: string; branding: any };
   inviterName: string | null;
 }
+
+const cardCls = 'w-full max-w-md rounded-[26px] border border-[#E2EAF6] bg-white p-[2rem] shadow-[0_24px_50px_-28px_rgba(11,28,71,0.45)]';
+const goldBtn = 'home-gold-btn block w-full rounded-full px-[1.25rem] py-[0.75rem] text-center font-semibold disabled:opacity-60';
+const outlineBtn = 'block w-full rounded-full border-2 border-[#0B1C47] px-[1.25rem] py-[0.625rem] text-center font-semibold !text-[#0B1C47] transition hover:bg-[#0B1C47] hover:!text-white';
+const errorCls = 'rounded-xl border border-red-200 bg-red-50 p-[0.75rem] text-sm text-red-700';
 
 export default function AcceptInvitePage() {
   const { token } = useParams<{ token: string }>();
@@ -58,18 +64,13 @@ export default function AcceptInvitePage() {
 
   if (loadError) {
     return (
-      <main className="flex min-h-screen items-center justify-center px-4">
-        <div className="max-w-md w-full rounded-2xl border border-white/10 bg-background-3/40 p-8 text-center text-white">
-          <h1 className="text-2xl font-bold mb-3">Invitation unavailable</h1>
-          <p className="text-white/70 mb-6">{loadError}</p>
-          <Link
-            href="/dashboard"
-            className="inline-block rounded-lg bg-gradient-to-r from-[#5A2D82] to-[#D4AF37] px-5 py-2.5 font-semibold text-white"
-          >
-            Go to dashboard
-          </Link>
+      <AuthShell>
+        <div className={`${cardCls} text-center`}>
+          <h1 className="m-0 mb-[0.75rem] text-2xl font-bold text-[#0B1C47]">Invitation unavailable</h1>
+          <p className="m-0 mb-[1.5rem] text-[#5B6880]">{loadError}</p>
+          <Link href="/dashboard" className={goldBtn}>Go to dashboard</Link>
         </div>
-      </main>
+      </AuthShell>
     );
   }
 
@@ -84,80 +85,54 @@ export default function AcceptInvitePage() {
   const signUpHref = `/sign-up?redirect_url=${encodeURIComponent(returnPath)}`;
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4 py-12">
-      <div className="max-w-md w-full rounded-2xl border border-white/10 bg-background-3/40 backdrop-blur-xl p-8 text-white">
-        <div className="text-center mb-6">
-          <p className="text-white/60 text-sm uppercase tracking-widest">You're invited</p>
-          <h1 className="mt-2 text-3xl font-bold bg-gradient-to-r from-[#5A2D82] to-[#D4AF37] bg-clip-text text-transparent">
-            {preview.workspace.name}
-          </h1>
-          {preview.inviterName && (
-            <p className="mt-3 text-white/70">
-              {preview.inviterName} invited you to join as a <strong className="text-white">{preview.invite.role}</strong>.
+    <AuthShell>
+      <div className={cardCls}>
+        <div className="mb-[1.5rem] text-center">
+          <p className="m-0 text-sm font-semibold uppercase tracking-[0.22em] text-[#E2900C]">You&apos;re invited</p>
+          <h1 className="m-0 mt-[0.5rem] text-3xl font-bold text-[#0B1C47]">{preview.workspace.name}</h1>
+          {preview.inviterName ? (
+            <p className="m-0 mt-[0.75rem] text-[#2B3A55]">
+              {preview.inviterName} invited you to join as a <strong className="text-[#0B1C47]">{preview.invite.role}</strong>.
+            </p>
+          ) : (
+            <p className="m-0 mt-[0.75rem] text-[#2B3A55]">
+              You&apos;ve been invited to join as a <strong className="text-[#0B1C47]">{preview.invite.role}</strong>.
             </p>
           )}
-          {!preview.inviterName && (
-            <p className="mt-3 text-white/70">
-              You've been invited to join as a <strong className="text-white">{preview.invite.role}</strong>.
-            </p>
-          )}
-          <p className="mt-2 text-xs text-white/50">
+          <p className="m-0 mt-[0.5rem] text-xs text-[#5B6880]">
             Sent to {preview.invite.email} · expires {new Date(preview.invite.expiresAt).toLocaleDateString()}
           </p>
         </div>
 
         {!user && (
           <div className="space-y-3">
-            <p className="text-sm text-white/70 text-center">
+            <p className="m-0 text-center text-sm text-[#2B3A55]">
               Sign in or create an account with <strong>{preview.invite.email}</strong> to accept.
             </p>
-            <Link
-              href={signInHref}
-              className="block w-full text-center rounded-lg bg-gradient-to-r from-[#5A2D82] to-[#D4AF37] px-5 py-2.5 font-semibold text-white"
-            >
-              Sign in to accept
-            </Link>
-            <Link
-              href={signUpHref}
-              className="block w-full text-center rounded-lg border border-[#D4AF37] px-5 py-2.5 font-semibold text-[#D4AF37]"
-            >
-              Create an account
-            </Link>
+            <Link href={signInHref} className={goldBtn}>Sign in to accept</Link>
+            <Link href={signUpHref} className={outlineBtn}>Create an account</Link>
           </div>
         )}
 
         {user && emailMismatch && (
           <div className="space-y-3">
-            <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
-              You're signed in as <strong>{user.emailAddresses?.[0]?.emailAddress}</strong>, but this invite was sent to <strong>{preview.invite.email}</strong>.
+            <div className={errorCls}>
+              You&apos;re signed in as <strong>{user.emailAddresses?.[0]?.emailAddress}</strong>, but this invite was sent to <strong>{preview.invite.email}</strong>.
               Sign out and use the invited email to accept.
             </div>
-            <Link
-              href={signInHref}
-              className="block w-full text-center rounded-lg border border-white/20 px-5 py-2.5 font-semibold text-white"
-            >
-              Sign in with a different account
-            </Link>
+            <Link href={signInHref} className={outlineBtn}>Sign in with a different account</Link>
           </div>
         )}
 
         {user && !emailMismatch && (
           <div className="space-y-3">
-            {acceptError && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
-                {acceptError}
-              </div>
-            )}
-            <button
-              onClick={accept}
-              disabled={accepting}
-              className="block w-full rounded-lg bg-gradient-to-r from-[#5A2D82] to-[#D4AF37] px-5 py-2.5 font-semibold text-white disabled:opacity-60"
-            >
+            {acceptError && <div className={errorCls}>{acceptError}</div>}
+            <button onClick={accept} disabled={accepting} className={goldBtn}>
               {accepting ? 'Joining…' : `Join ${preview.workspace.name}`}
             </button>
           </div>
         )}
       </div>
-    </main>
+    </AuthShell>
   );
 }

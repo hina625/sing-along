@@ -1,17 +1,26 @@
 'use client';
-import Navbar2 from '@/components/Navbar2';
-import Footer from '@/components/Footer';
 import { useContext, useMemo } from 'react';
+import { ArrowRight, Cloud, Headphones, Infinity as InfinityIcon, Settings, ShieldCheck } from 'lucide-react';
 import { planslist, Plan } from '@/constants';
 import { subscriptionContext } from '@/providers/SubscriptionProvider';
 import { useUser } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
 import { useToast } from '@/components/ui/use-toast';
-import { IoMdCheckmark } from 'react-icons/io';
+import { Gold, Swoosh } from '@/components/home/HomeShared';
+import { PageHero, SitePage, containerCls, sectionCls } from '@/components/home/SitePage';
+import PlanCard, { PlanButton } from '@/components/home/PlanCard';
 
 interface VisiblePlan extends Plan {
     key: string;
 }
+
+const pricingPerks = [
+    { label: 'Secure & Encrypted', icon: ShieldCheck },
+    { label: 'Unlimited Meetings', icon: InfinityIcon },
+    { label: 'Cloud or Private Servers', icon: Cloud },
+    { label: 'Priority Support', icon: Headphones },
+    { label: 'Enterprise Ready', icon: Settings },
+];
 
 const PlansPage = () => {
     const { subscription } = useContext(subscriptionContext);
@@ -33,145 +42,62 @@ const PlansPage = () => {
         router.push(`/checkout?plan=${key}`);
     };
 
-    const standardPlans: VisiblePlan[] = useMemo(
+    // Standard tiers first, then enterprise — one row, as on the homepage.
+    const visiblePlans: VisiblePlan[] = useMemo(
         () => Object.entries(planslist)
-            .filter(([, p]) => !p.hidden && p.audience === 'standard')
-            .map(([key, p]) => ({ key, ...p })),
-        [],
-    );
-    const enterprisePlans: VisiblePlan[] = useMemo(
-        () => Object.entries(planslist)
-            .filter(([, p]) => !p.hidden && p.audience === 'enterprise')
+            .filter(([, p]) => !p.hidden && (p.audience === 'standard' || p.audience === 'enterprise'))
+            .sort(([, a], [, b]) => Number(a.audience === 'enterprise') - Number(b.audience === 'enterprise'))
             .map(([key, p]) => ({ key, ...p })),
         [],
     );
 
-    const renderCard = (plan: VisiblePlan) => {
+    const renderAction = (plan: VisiblePlan) => {
         const isCurrent = subscription === plan.key
             || (plan.key === 'growth' && subscription === 'plus'); // legacy alias
-        const isFreePlan = plan.key === 'free';
-        const isEnterprise = plan.key === 'enterprise';
-
+        if (isCurrent) return <PlanButton plan={plan} disabled>Current Plan</PlanButton>;
+        if (plan.key === 'free') return <PlanButton plan={plan} disabled>Free Forever</PlanButton>;
         return (
-            <div
-                key={plan.key}
-                className={`relative flex flex-col rounded-2xl p-5 sm:p-6 bg-[#1A1A1A] border transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl ${
-                    plan.popular
-                        ? 'border-[#D4AF37]/60 shadow-lg shadow-[#D4AF37]/10'
-                        : 'border-white/10'
-                }`}
-            >
-                {plan.popular && (
-                    <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 text-[10px] font-bold tracking-wider uppercase rounded-full bg-gradient-to-r from-[#5A2D82] to-[#D4AF37] text-white shadow">
-                        Most Popular
-                    </span>
-                )}
-
-                <div className="pb-4 border-b border-white/10">
-                    <h3 className="text-xs font-semibold text-white/60 uppercase tracking-wider">
-                        {plan.title}
-                    </h3>
-                    <div className="mt-2 flex items-baseline gap-1 flex-wrap">
-                        <span className="text-3xl sm:text-4xl font-bold text-white">${plan.price}</span>
-                        <span className="text-sm font-normal text-white/55">/mo</span>
-                        {isEnterprise && <span className="text-xs font-normal text-white/55 ml-1">and up</span>}
-                    </div>
-                    {plan.yearlyPrice ? (
-                        <p className="mt-1 mb-0 text-xs text-white/55">or ${plan.yearlyPrice}/yr</p>
-                    ) : null}
-                    {plan.bestFor ? (
-                        <p className="mt-2 mb-0 text-xs text-white/65 italic">{plan.bestFor}</p>
-                    ) : null}
-                </div>
-
-                <ul className="mt-4 space-y-2.5 flex-1">
-                    {plan.features.map((text) => (
-                        <li key={text} className="flex gap-2 items-start text-sm text-white/85">
-                            <IoMdCheckmark className="text-[#D4AF37] mt-1 shrink-0" />
-                            <span className="break-words">{text}</span>
-                        </li>
-                    ))}
-                </ul>
-
-                <div className="mt-5">
-                    {isCurrent ? (
-                        <button className="w-full py-2.5 rounded-lg bg-white/10 text-white text-sm font-medium cursor-default">
-                            Current Plan
-                        </button>
-                    ) : isFreePlan ? (
-                        <button className="w-full py-2.5 rounded-lg bg-white/10 text-white text-sm font-medium cursor-default">
-                            Free Forever
-                        </button>
-                    ) : (
-                        <button
-                            onClick={(e) => handlePurchase(e, plan.key)}
-                            className={`w-full py-2.5 rounded-lg text-sm font-semibold transition-all ${
-                                plan.popular
-                                    ? 'bg-gradient-to-r from-[#5A2D82] to-[#D4AF37] text-white hover:shadow-lg hover:shadow-[#D4AF37]/30'
-                                    : 'bg-[#1ebbc4] text-white hover:bg-[#1ebbc4]/90'
-                            }`}
-                        >
-                            {plan.ctaText || 'Get Started'}
-                        </button>
-                    )}
-                </div>
-            </div>
+            <PlanButton plan={plan} onClick={(e) => handlePurchase(e, plan.key)}>
+                {plan.ctaText || 'Get Started'}
+            </PlanButton>
         );
     };
 
     return (
-        <div className="zeeshan overflow-x-hidden">
-            <Navbar2 />
-            <section className="slice bg-cover bg-no-repeat !pt-[7rem] md:!pt-[10rem] !pb-10 md:!pb-16 !bg-bg-dark relative overflow-hidden text-gray-400 body-font">
-                <div className="light-ray-container opacity-20" />
-                <div className="container relative z-10 px-4 sm:px-6 mx-auto">
-                    <div className="flex items-center justify-center flex-col mb-6 md:mb-10 text-center">
-                        <span className="inline-block px-3 sm:px-4 py-1.5 mb-3 text-[10px] sm:text-xs font-semibold text-[#D4AF37] uppercase tracking-[0.2em] border border-[#D4AF37]/30 rounded-full bg-[#D4AF37]/5">
-                            Pricing Plans
-                        </span>
-                        <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold text-gradient !leading-tight">
-                            Pricing for every team
-                        </h1>
-                        <p className="mt-3 mb-0 !text-white leading-7 max-w-[40rem] text-center font-[300] text-base sm:text-[1.125rem] px-2">
-                            Start free. Upgrade as your audience grows.
-                            All plans include live meetings, recordings, and real-time collaboration.
-                        </p>
-                    </div>
-                </div>
+        <SitePage>
+            <PageHero
+                eyebrow="Pricing plans"
+                title={<>Pricing for <Gold>Every Team</Gold></>}
+                sub="Start free. Upgrade as your audience grows. All plans include live meetings, recordings, and real-time collaboration."
+            />
 
-                {/* Standard plans */}
-                <div className="container relative z-10 px-4 sm:px-6 mx-auto mb-8">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 max-w-7xl mx-auto items-stretch">
-                        {standardPlans.map(renderCard)}
+            <section className={`${sectionCls} !pt-[1.5rem]`}>
+                <Swoosh corner="br" />
+                <div className={`${containerCls} !max-w-[1440px]`}>
+                    <div className="grid grid-cols-1 items-stretch gap-[1.5rem] sm:grid-cols-2 lg:grid-cols-4">
+                        {visiblePlans.map((plan) => (
+                            <PlanCard key={plan.key} planKey={plan.key} plan={plan} action={renderAction(plan)} />
+                        ))}
                     </div>
-                </div>
 
-                {/* Enterprise */}
-                {enterprisePlans.length > 0 && (
-                    <div className="container relative z-10 px-4 sm:px-6 mx-auto mb-12">
-                        <div className="max-w-2xl mx-auto">
-                            {enterprisePlans.map(renderCard)}
-                        </div>
+                    <div className="mt-[3rem] grid grid-cols-2 gap-y-8 md:grid-cols-5">
+                        {pricingPerks.map(({ label, icon: Icon }, i) => (
+                            <div key={label} className={`flex flex-col items-center gap-3 text-center ${i > 0 ? 'md:border-l md:border-[#D5E1F2]' : ''}`}>
+                                <Icon size={40} strokeWidth={1.6} className="text-[#0B2A6B]" />
+                                <span className="text-lg font-semibold text-[#0B1C47]">{label}</span>
+                            </div>
+                        ))}
                     </div>
-                )}
 
-                <div className="mt-5 text-center px-4">
-                    <p className="mb-2 text-white/80">
-                        All paid plans include priority support. Questions?
-                    </p>
-                    <a href="/contact-us" className="!text-foregroud-primary text-underline--dashed">
-                        Contact us
-                        <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none"
-                             stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
-                             className="feather feather-arrow-right ml-2">
-                            <line x1={5} y1={12} x2={19} y2={12} />
-                            <polyline points="12 5 19 12 12 19" />
-                        </svg>
-                    </a>
+                    <div className="mt-[3rem] text-center">
+                        <p className="m-0 mb-[0.5rem] text-base text-[#2B3A55]">All paid plans include priority support. Questions?</p>
+                        <a href="/contact-us" className="inline-flex items-center gap-2 border-b-2 border-[#DCE6F4] pb-1 text-lg font-semibold !text-[#0B2A6B] hover:border-[#E9A21B]">
+                            Contact us <ArrowRight size={20} className="text-[#E9A21B]" />
+                        </a>
+                    </div>
                 </div>
             </section>
-            <Footer />
-        </div>
+        </SitePage>
     );
 };
 

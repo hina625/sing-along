@@ -2,6 +2,7 @@
 
 import { SignIn } from "@clerk/nextjs";
 import { useState, useEffect } from "react";
+import AuthShell, { clerkAppearance } from "@/components/home/AuthShell";
 
 export default function SignInPage() {
   const [isMounted, setIsMounted] = useState(false);
@@ -13,10 +14,8 @@ export default function SignInPage() {
   if (!isMounted) return null;
 
   return (
-    <main className="flex h-screen w-full items-center justify-center">
-      <SignIn />
-    </main>
+    <AuthShell>
+      <SignIn appearance={clerkAppearance} />
+    </AuthShell>
   );
 }
-
-

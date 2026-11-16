@@ -1,37 +1,16 @@
 "use client"
-import Navbar2 from '@/components/Navbar2'
 import React from 'react'
+import { Gold, Swoosh } from '@/components/home/HomeShared'
+import { PageHero, SitePage, containerCls, sectionCls } from '@/components/home/SitePage'
 
 const page = () => {
-
-  return (
-    <div className='zeeshan'>
-      {/* Navbar */}
-      <Navbar2 />
-      <>
-        <section className="slice !pt-[8rem] md:!pt-[10rem] pb-lg-5 bg-dark">
-          {/* Container */}
-          <div className="container">
-            <div className="row row-grid align-items-center">
-              <div className="col-lg-12">
-                {/* Heading */}
-                <h1 className="h1 text-gradient text-center text-lg-left my-4">
-                  Terms of Use
-                </h1>
-                {/* Text */}
-                <p className="lead text-white text-center text-lg-left opacity-8">
-                  These Terms of Use govern your access to and use of the SingAlong
-                  Connect website, applications, software, products, and services.
-                  Please read them carefully before using the Services.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-        <section className="slice slice-sm bg-dark">
-          <div className="container">
-            <div className="row mt-4">
-              <div className="col-lg-12 text-white">
+    return (
+        <SitePage>
+            <PageHero eyebrow="Legal" title={<>Terms of <Gold>Use</Gold></>} sub="These Terms of Use govern your access to and use of the SingAlong Connect website, applications, software, products, and services. Please read them carefully before using the Services." />
+            <section className={`${sectionCls} !pt-[1rem]`}>
+                <Swoosh corner="br" />
+                <div className={containerCls}>
+                    <article className="home-legal mx-auto max-w-[920px] rounded-[26px] border border-[#E2EAF6] bg-white p-[1.5rem] shadow-[0_20px_45px_-28px_rgba(11,28,71,0.4)] md:p-[3rem]">
                 <p>
                   <strong>SINGALONG CONNECT TERMS OF USE</strong>
                 </p>
@@ -617,174 +596,11 @@ const page = () => {
                     <strong>info@hgsingalong.com</strong>
                   </em>
                 </p>
-              </div>
-            </div>
-          </div>
-        </section>
-      </>
-
-
-      <footer className="position-relative" id="footer-main">
-        <div className="footer pt-lg-7 footer-dark bg-dark">
-          {/* SVG shape */}
-          <div className="shape-container shape-line shape-position-top shape-orientation-inverse">
-            <svg
-              width="100%"
-              xmlns="http://www.w3.org/2000/svg"
-              xmlnsXlink="http://www.w3.org/1999/xlink"
-              preserveAspectRatio="none"
-              x="0px"
-              y="0px"
-              viewBox="0 0 2560 100"
-              // style={{ enableBackground: "new 0 0 2560 100" }}
-              xmlSpace="preserve"
-              className=" fill-section-secondary"
-            >
-              <polygon points="2560 0 2560 100 0 100" />
-            </svg>
-          </div>
-          {/* Footer */}
-          <div className="container pt-4">
-            <div className="row">
-              <div className="col-lg-4 mb-5 mb-lg-0">
-                {/* Theme's logo */}
-                <a href="">
-                  <img
-                    alt="Image placeholder"
-                    src="/images/apple-icon-60x60.png"
-                    id="footer-logo"
-                  />
-                </a>
-                <p className="mt-4 text-sm opacity-8 pr-lg-4 !text-white !font-[400] !text-[18px] !leading-[27px]">
-                  Sing Along is a video conferencing/meeting platform offered by
-                  Hallelujah Gospel Globally. We offer high-quality, secured, and
-                  hassle-free meetings.{" "}
-                </p>
-              </div>
-
-
-              <div className="col-lg-2 col-6 col-sm-4 ml-lg-auto mb-5 mb-lg-0">
-                <h6 className="heading mb-3">Account</h6>
-                <ul className="list-unstyled">
-                  <li>
-                    <a href="/dashboard/account">
-                      Profile
-                    </a>
-                  </li>
-                  <li>
-                    <a href="/dashboard/meetings">
-                      My Meetings
-                    </a>
-                  </li>
-                  <li>
-                    <a href="/dashboard/recordings">
-                      Recordings
-                    </a>
-                  </li>
-                </ul>
-              </div>
-              <div className="col-lg-2 col-6 col-sm-4 mb-5 mb-lg-0">
-                <h6 className="heading mb-3">Information</h6>
-                <ul className="list-unstyled">
-                  <li>
-                    <a href="/page/about">About</a>
-                  </li>
-                  <li>
-                    <a href="/services">Services</a>
-                  </li>
-                  <li>
-                    <a href="/pricing">Pricing</a>
-                  </li>
-                </ul>
-              </div>
-              <div className="col-lg-2 col-6 col-sm-4 mb-5 mb-lg-0">
-                <h6 className="heading mb-3">Our Apps</h6>
-                <div className="flex flex-wrap justify-around w-100">
-                  <a href="/#" className="mb-1">
-                    <img
-                      src="/images/app-store-badge.png"
-                      alt=""
-                      width={135}
-                      height={40}
-                    />
-                  </a>
-                  <a href="#">
-                    <img
-                      src="/images/google-play-badge.png"
-                      alt=""
-                      width={135}
-                      style={{ marginTop: 5 }}
-                    />
-                  </a>
+                    </article>
                 </div>
-
-              </div>
-
-            </div>
-            <div className='flex items-center justify-end gap-8'>
-
-              <img src="https://hallelujahgospel.org/public/new/img/hallulia/bbb.png" width="85" className="p-0 m-0" />
-              <img src="https://hallelujahgospel.org/public/new/img/hallulia/access.png" width="65" className="p-0 m-0 me-2" />
-              <img src="https://hallelujahgospel.org/public/new/img/hallulia/lock.png" width="65" className="p-0 m-0 me-2" />
-              <a href="#">
-                <img src="https://hallelujahgospel.org/public/new/img/hallulia/apple.png" width="70" className="p-0 m-0 me-2" />
-              </a>
-              <a href="#" target="_blank">
-                <img src="https://hallelujahgospel.org/public/new/img/hallulia/g-play.png" width="70" className="p-0 m-0" />
-              </a>
-
-
-            </div>
-            <hr className="divider divider-fade divider-dark my-4" />
-            <div className="row align-items-center justify-content-md-between pb-4">
-              <div className="col-md-6">
-                <div className="copyright text-sm font-weight-bold text-center text-md-left">
-                  © 2026{" "}
-                  <a
-                    href="https://hgsingalong.com/"
-                    className="font-weight-bold"
-                    target="_blank"
-                  >
-                    Sing Along
-                  </a>
-                  . All rights reserved.
-                </div>
-              </div>
-              <div className="col-md-6">
-                <ul className="nav justify-content-center justify-content-md-end mt-3 mt-md-0">
-                  <li className="nav-item">
-                    <a
-                      className="nav-link !text-foregroud-secondary hover:!text-foregroud-primary"
-                      href="/terms"
-                    >
-                      Terms &amp; Conditions
-                    </a>
-                  </li>
-                  <li className="nav-item">
-                    <a
-                      className="nav-link !text-foregroud-secondary hover:!text-foregroud-primary"
-                      href="/policy"
-                    >
-                      Privacy Policy
-                    </a>
-                  </li>
-                  <li className="nav-item">
-                    <a
-                      className="nav-link !text-foregroud-secondary hover:!text-foregroud-primary"
-                      href="/contact-us"
-                    >
-                      Contact
-                    </a>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      </footer>
-    </div>
-
-  )
+            </section>
+        </SitePage>
+    )
 }
 
 export default page

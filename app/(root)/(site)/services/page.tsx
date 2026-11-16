@@ -1,251 +1,127 @@
 "use client";
-import Navbar2 from '@/components/Navbar2'
-import Footer from '@/components/Footer'
 import React from 'react'
-import { motion } from 'framer-motion'
-import { IoMdCheckmark, IoMdHeadset, IoMdCart, IoMdBuild, IoMdLock, IoMdPulse, IoMdPeople, IoMdVideocam, IoMdDesktop, IoMdPhonePortrait, IoMdSettings, IoMdMic } from 'react-icons/io'
+import { Activity, Check, Headphones, Lock, ShoppingCart, Video, Wrench } from 'lucide-react'
+import { Gold, IconTile, SectionTitle, Swoosh } from '@/components/home/HomeShared'
+import { PageHero, SitePage, cardCls, containerCls, sectionCls } from '@/components/home/SitePage'
+
+const keyFeatures = [
+    { title: "Unlimited Meetings", desc: "Based on active plans" },
+    { title: "Unlimited Recordings", desc: "No hidden cloud charges" },
+    { title: "P2P Encrypted", desc: "Secure peer connections" },
+    { title: "Moderator Rights", desc: "Full room management" },
+    { title: "Screen Sharing", desc: "Crystal clear presentations" },
+    { title: "Zero Install", desc: "Runs in any browser" },
+    { title: "Mobile Apps", desc: "Available for iOS & Android" },
+    { title: "Custom UI", desc: "Tailored to your brand" },
+    { title: "High Fidelity", desc: "Superior audio/video sync" }
+];
+
+const supportOptions = [
+    { title: "Sales Inquiry", desc: "Have questions about bulk pricing or enterprise features? Talk to us.", icon: ShoppingCart, link: "/contact-us" },
+    { title: "24/7 Support", desc: "Our live support is always active to assist you with any technical issues.", icon: Headphones, link: "/contact-us" },
+    { title: "Custom Offers", desc: "Need a private server or custom development? We build for you.", icon: Wrench, link: "/contact-us" },
+];
+
+// Image + copy row; `reverse` puts the image on the left at desktop widths.
+const Split = ({ image, alt, reverse = false, children }: { image: string; alt: string; reverse?: boolean; children: React.ReactNode }) => (
+    <div className={`flex flex-col items-center gap-[3rem] lg:flex-row ${reverse ? 'lg:flex-row-reverse' : ''}`}>
+        <div className="w-full lg:w-1/2">{children}</div>
+        <div className={`${cardCls} w-full p-[0.5rem] lg:w-1/2`}>
+            <img src={image} alt={alt} className="h-[260px] w-full rounded-[20px] object-cover md:h-[380px]" />
+        </div>
+    </div>
+)
 
 const ServicesPage = () => {
-    const keyFeatures = [
-        { title: "Unlimited Meetings", desc: "Based on active plans" },
-        { title: "Unlimited Recordings", desc: "No hidden cloud charges" },
-        { title: "P2P Encrypted", desc: "Secure peer connections" },
-        { title: "Moderator Rights", desc: "Full room management" },
-        { title: "Screen Sharing", desc: "Crystal clear presentations" },
-        { title: "Zero Install", desc: "Runs in any browser" },
-        { title: "Mobile Apps", desc: "Available for iOS & Android" },
-        { title: "Custom UI", desc: "Tailored to your brand" },
-        { title: "High Fidelity", desc: "Superior audio/video sync" }
-    ];
-
-    const supportOptions = [
-        {
-            title: "Sales Inquiry",
-            desc: "Have questions about bulk pricing or enterprise features? Talk to us.",
-            icon: <IoMdCart />,
-            link: "/contact-us"
-        },
-        {
-            title: "24/7 Support",
-            desc: "Our live support is always active to assist you with any technical issues.",
-            icon: <IoMdHeadset />,
-            link: "/contact-us"
-        },
-        {
-            title: "Custom Offers",
-            desc: "Need a private server or custom development? We build for you.",
-            icon: <IoMdBuild />,
-            link: "/contact-us"
-        }
-    ];
-
     return (
-        <div className='zeeshan min-h-screen !bg-bg-dark selection:bg-deep-gold/30 overflow-x-hidden'>
-            <Navbar2 />
+        <SitePage>
+            <PageHero
+                eyebrow="Our services"
+                title={<>Global Services <br /><Gold>Without Limits</Gold></>}
+                sub="Transform your virtual interactions with unparalleled performance, secure encryption, and a suite of professional tools designed for creators."
+            />
 
-            {/* Hero Section */}
-            <section className="slice !pt-[10rem] !pb-20 !bg-bg-dark relative overflow-hidden">
-                <div className="light-ray-container opacity-25"></div>
-                <div className="pattern-bg absolute inset-0 opacity-5"></div>
-                
-                <div className="container relative z-10 mx-auto px-4 md:px-6 text-center">
-                    <motion.div
-                        initial={{y: 30 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 1, ease: "easeOut" }}
-                    >
-                        <h1 className="main-header text-3xl md:text-7xl lg:text-8xl mb-6">
-                            Global Services <br />
-                            <span className="text-white">Without Limits</span>
-                        </h1>
-                        <p className="main-para max-w-2xl mx-auto text-xl opacity-80 leading-relaxed font-light">
-                            Transform your virtual interactions with unparalleled performance, secure encryption, and a suite of professional tools designed for creators.
+            <section className={sectionCls}>
+                <div className={`${containerCls} space-y-[5rem]`}>
+                    <Split image="/images/home/why-card-1.webp" alt="Meeting Platform">
+                        <h2 className="m-0 text-3xl font-bold leading-tight text-[#0B1C47] md:text-5xl">Easy to set up, <br /><Gold>Instant to Join</Gold></h2>
+                        <p className="m-0 mt-[1.25rem] text-base leading-relaxed text-[#2B3A55] md:text-lg">
+                            No complicated downloads or installation required. Start a meeting instantly from the web browser or our intuitive mobile application. Simply share your link and go live in seconds.
                         </p>
-                    </motion.div>
-                </div>
-            </section>
+                        <blockquote className="m-0 mt-[1.5rem] rounded-2xl border-l-4 border-[#E9A21B] bg-white p-[1.25rem] text-base italic leading-relaxed text-[#5B6880] shadow-[0_14px_30px_-22px_rgba(11,28,71,0.45)]">
+                            &ldquo;Sing Along has redefined how we host global gospel events. The zero-install feature is a game changer for our international audience.&rdquo;
+                        </blockquote>
+                    </Split>
 
-            {/* Slice 1: Seamless Setup */}
-            <section className="slice slice-lg !bg-bg-dark relative py-12">
-                <div className="container relative z-10 mx-auto px-4 md:px-6">
-                    <div className="flex flex-col md:flex-row items-center gap-16">
-                        <motion.div 
-                            initial={{x: -30 }}
-                            whileInView={{ opacity: 1, x: 0 }}
-                            viewport={{ once: true }}
-                            className="w-full md:w-1/2"
-                        >
-                            <h2 className="text-2xl md:text-5xl lg:text-6xl text-gradient mb-6 leading-tight">Easy to set up, <br />Instant to Join</h2>
-                            <p className="text-base md:text-lg !text-white/80 mb-6 leading-relaxed">
-                                No complicated downloads or installation required. Start a meeting instantly from the web browser or our intuitive mobile application. Simply share your link and go live in seconds.
-                            </p>
-                            <div className="p-3 md:p-5 rounded-2xl bg-white/[0.03] border border-white/5 backdrop-blur-sm w-full">
-                                <p className="text-xs md:text-sm text-white/50 italic font-light">
-                                    "Sing Along has redefined how we host global gospel events. The zero-install feature is a game changer for our international audience."
-                                </p>
-                            </div>
-                        </motion.div>
-                        <motion.div 
-                            initial={{scale: 0.9 }}
-                            whileInView={{ opacity: 1, scale: 1 }}
-                            viewport={{ once: true }}
-                            className="w-full md:w-1/2"
-                        >
-                            <img src='/images/meeting.png' className='img-fluid rounded-2xl shadow-2xl skew-y-1 hover:skew-y-0 transition-transform duration-700' alt="Meeting Platform" />
-                        </motion.div>
-                    </div>
-                </div>
-            </section>
-
-            {/* Shape Separator */}
-            <div className="shape-container shape-line shape-position-top shape-orientation-inverse relative z-20">
-                <svg width="2560px" height="100px" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" viewBox="0 0 2560 100" className="fill-section-secondary">
-                    <polygon points="2560 0 2560 100 0 100" fill='#121212' />
-                </svg>
-            </div>
-
-            {/* Slice 2: Full Control */}
-            <section className="slice slice-lg !bg-[#121212] relative py-12">
-                <div className="container relative z-10 mx-auto px-4 md:px-6">
-                    <div className="flex flex-col md:flex-row-reverse items-center gap-16">
-                        <motion.div 
-                            initial={{x: 30 }}
-                            whileInView={{ opacity: 1, x: 0 }}
-                            viewport={{ once: true }}
-                            className="w-full md:w-1/2"
-                        >
-                            <h2 className="text-xl md:text-5xl lg:text-6xl text-gradient mb-6 leading-tight">Total Privacy, Full Control</h2>
-                            <p className="text-base md:text-lg !text-white/80 mb-8 leading-relaxed">
-                                Our platform is built on fully managed, high-performance servers giving you complete command over your data. Enable peer-to-peer encryption for the ultimate security in your conversations.
-                            </p>
-                            <div className="grid grid-cols-2 gap-3 md:gap-4">
-                                <div className="p-3 md:p-4 rounded-xl bg-white/5 border border-white/5 text-center">
-                                    <div className="text-praise-orange mb-2 text-xl md:text-2xl flex justify-center"><IoMdLock /></div>
-                                    <h4 className="text-white font-bold text-xs md:text-base">P2P Encrypted</h4>
+                    <Split image="/images/home/why-card-2.webp" alt="Controls" reverse>
+                        <h2 className="m-0 text-3xl font-bold leading-tight text-[#0B1C47] md:text-5xl">Total Privacy, <Gold>Full Control</Gold></h2>
+                        <p className="m-0 mt-[1.25rem] text-base leading-relaxed text-[#2B3A55] md:text-lg">
+                            Our platform is built on fully managed, high-performance servers giving you complete command over your data. Enable peer-to-peer encryption for the ultimate security in your conversations.
+                        </p>
+                        <div className="mt-[1.5rem] grid grid-cols-2 gap-[1rem]">
+                            {[{ icon: Lock, label: 'P2P Encrypted' }, { icon: Activity, label: 'Pro Sync' }].map(({ icon: Icon, label }) => (
+                                <div key={label} className={`${cardCls} flex items-center gap-[0.75rem] !rounded-2xl p-[1rem]`}>
+                                    <IconTile size="sm"><Icon size={20} /></IconTile>
+                                    <span className="text-base font-bold text-[#0B1C47]">{label}</span>
                                 </div>
-                                <div className="p-3 md:p-4 rounded-xl bg-white/5 border border-white/5 text-center">
-                                    <div className="text-deep-gold mb-2 text-xl md:text-2xl flex justify-center"><IoMdPulse /></div>
-                                    <h4 className="text-white font-bold text-xs md:text-base">Pro Sync</h4>
-                                </div>
-                            </div>
-                        </motion.div>
-                        <motion.div 
-                            initial={{x: -30 }}
-                            whileInView={{ opacity: 1, x: 0 }}
-                            viewport={{ once: true }}
-                            className="w-full md:w-1/2"
-                        >
-                            <img src='/images/controls.png' className='img-fluid rounded-2xl shadow-2xl -skew-y-1 hover:skew-y-0 transition-transform duration-700' alt="Controls" />
-                        </motion.div>
-                    </div>
+                            ))}
+                        </div>
+                    </Split>
+
+                    <Split image="/images/home/why-card-3.webp" alt="Unlimited Events">
+                        <h2 className="m-0 text-3xl font-bold leading-tight text-[#0B1C47] md:text-5xl">Unlimited Meetings <br /><Gold>& Recordings</Gold></h2>
+                        <p className="m-0 mt-[1.25rem] text-base leading-relaxed text-[#2B3A55] md:text-lg">
+                            Host as many meetings as you need and record them all without hidden cloud charges. Our platform scales with your global audience seamlessly.
+                        </p>
+                        <div className="mt-[1.5rem] inline-flex items-center gap-[0.75rem] rounded-full border-2 border-[#F4CF7C] bg-gradient-to-b from-[#FFFBF1] to-[#FDEFCF] px-[1.25rem] py-[0.75rem] font-bold text-[#0B1C47]">
+                            <Video size={22} className="text-[#E9A21B]" /> Pro Unlimited Plan Included
+                        </div>
+                    </Split>
                 </div>
             </section>
-
-             {/* Shape Separator */}
-             <div className="shape-container shape-line shape-position-top relative z-20">
-                <svg width="2560px" height="100px" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" viewBox="0 0 2560 100">
-                    <polygon points="2560 0 2560 100 0 100" fill='#0A0A0A' />
-                </svg>
-            </div>
-
-            {/* Slice 3: Unlimited Scale */}
-            <section className="slice slice-lg !bg-bg-dark relative py-12">
-                <div className="container relative z-10 mx-auto px-4 md:px-6">
-                    <div className="flex flex-col md:flex-row items-center gap-16">
-                        <motion.div 
-                            initial={{x: -30 }}
-                            whileInView={{ opacity: 1, x: 0 }}
-                            viewport={{ once: true }}
-                            className="w-full md:w-1/2"
-                        >
-                            <h2 className="text-2xl md:text-5xl lg:text-6xl text-gradient mb-6 leading-tight">Unlimited Meetings <br />& Recordings</h2>
-                            <p className="text-base md:text-lg !text-white/80 mb-6 leading-relaxed">
-                                Host as many meetings as you need and record them all without hidden cloud charges. Our platform scales with your global audience seamlessly.
-                            </p>
-                            <div className="flex items-center gap-4 text-deep-gold">
-                                <IoMdVideocam size={24} />
-                                <span className="font-bold">Pro Unlimited Plan Included</span>
-                            </div>
-                        </motion.div>
-                        <motion.div 
-                            initial={{scale: 0.9 }}
-                            whileInView={{ opacity: 1, scale: 1 }}
-                            viewport={{ once: true }}
-                            className="w-full md:w-1/2"
-                        >
-                            <img src='/images/gospel_choir.png' className='img-fluid rounded-2xl shadow-2xl skew-y-1 hover:skew-y-0 transition-transform duration-700' alt="Unlimited Events" />
-                        </motion.div>
-                    </div>
-                </div>
-            </section>
-
-             {/* Shape Separator */}
-             <div className="shape-container shape-line shape-position-top relative z-20">
-                <svg width="2560px" height="100px" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" viewBox="0 0 2560 100">
-                    <polygon points="2560 0 2560 100 0 100" fill='#0A0A0A' />
-                </svg>
-            </div>
 
             {/* Key Features Matrix */}
-            <section className="slice slice-lg !bg-bg-dark py-24 relative">
-                <div className="container relative z-10 mx-auto px-4 md:px-6">
-                    <div className="text-center mb-16">
-                        <h2 className="text-2xl md:text-5xl text-gradient mb-4">Unified Feature Suite</h2>
-                        <p className="text-white/60 max-w-xl mx-auto">Discover the professional tools included in our service ecosystem designed to simplify your workflow.</p>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                        {keyFeatures.map((feature, i) => (
-                            <motion.div 
-                                key={i}
-                                initial={{y: 20 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                transition={{ delay: i * 0.05 }}
-                                viewport={{ once: true }}
-                                className="flex flex-col items-center text-center gap-3 p-4 rounded-xl bg-white/5 border border-white/5 group hover:bg-white/10 transition-all cursor-default"
-                            >
-                                <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-deep-gold/10 text-deep-gold flex items-center justify-center group-hover:scale-110 transition-transform">
-                                    <IoMdCheckmark size={18} />
+            <section className={sectionCls}>
+                <Swoosh corner="tl" />
+                <Swoosh corner="br" />
+                <div className={containerCls}>
+                    <SectionTitle sub="Discover the professional tools included in our service ecosystem designed to simplify your workflow.">
+                        Unified <Gold>Feature Suite</Gold>
+                    </SectionTitle>
+                    <div className="mt-[2.5rem] grid grid-cols-1 gap-[1.25rem] md:grid-cols-2 lg:grid-cols-3">
+                        {keyFeatures.map((feature) => (
+                            <div key={feature.title} className={`${cardCls} flex items-center gap-[1rem] !rounded-2xl p-[1.25rem] transition hover:-translate-y-1`}>
+                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FFF1D0] text-[#E9A21B]">
+                                    <Check size={20} strokeWidth={3} />
+                                </span>
+                                <div>
+                                    <h4 className="m-0 text-lg font-bold text-[#0B1C47]">{feature.title}</h4>
+                                    <p className="m-0 text-sm text-[#5B6880]">{feature.desc}</p>
                                 </div>
-                                <div className="flex flex-col">
-                                    <h4 className="text-white font-bold text-base md:text-lg">{feature.title}</h4>
-                                    <p className="text-xs text-white/50">{feature.desc}</p>
-                                </div>
-                            </motion.div>
+                            </div>
                         ))}
                     </div>
                 </div>
             </section>
 
-            {/* Support Cards Section */}
-            <section className="slice !pb-20 !bg-bg-dark relative">
-                <div className="container relative z-10 mx-auto px-4 md:px-6">
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8 ">
-                        {supportOptions.map((opt, i) => (
-                            <motion.div
-                                key={i}
-                                initial={{y: 40 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                whileHover={{ y: -8 }}
-                                className="card-awesome-black p-5 md:p-6 rounded-2xl text-center flex flex-col items-center max-w-sm mx-auto w-full"
-                            >
-                                <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-gradient-to-br from-royal-purple to-burgundy text-white flex items-center justify-center text-xl md:text-2xl mb-3 md:mb-4 shadow-lg shadow-royal-purple/20">
-                                    {opt.icon}
-                                </div>
-                                <h3 className="text-lg md:text-xl font-bold text-white mb-2">{opt.title}</h3>
-                                <p className="text-white/70 text-sm mb-4 md:mb-6 leading-relaxed px-2 md:px-4">{opt.desc}</p>
-                                <a href={opt.link} className="mt-auto px-4 py-1.5 rounded-lg bg-white/5 border border-white/10 text-white text-xs font-bold hover:bg-white hover:text-black transition-all">
+            {/* Support Cards */}
+            <section className={`${sectionCls} !pt-0`}>
+                <div className={containerCls}>
+                    <div className="grid grid-cols-1 gap-[1.5rem] md:grid-cols-3">
+                        {supportOptions.map(({ title, desc, icon: Icon, link }) => (
+                            <div key={title} className={`${cardCls} flex flex-col items-center p-[2rem] text-center transition hover:-translate-y-1`}>
+                                <IconTile><Icon size={28} /></IconTile>
+                                <h3 className="m-0 mt-[1.25rem] text-2xl font-bold text-[#0B1C47]">{title}</h3>
+                                <p className="m-0 mt-[0.5rem] text-base leading-relaxed text-[#2B3A55]">{desc}</p>
+                                <a href={link} className="mt-[1.5rem] inline-flex items-center justify-center rounded-full border-2 border-[#0B1C47] px-[1.5rem] py-[0.5rem] text-base font-semibold !text-[#0B1C47] transition hover:bg-[#0B1C47] hover:!text-white">
                                     Contact Now
                                 </a>
-                            </motion.div>
+                            </div>
                         ))}
                     </div>
                 </div>
             </section>
-
-            <Footer />
-        </div>
+        </SitePage>
     )
 }
 

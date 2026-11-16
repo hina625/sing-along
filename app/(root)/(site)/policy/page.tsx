@@ -1,38 +1,16 @@
 "use client"
-import Navbar2 from '@/components/Navbar2'
-import Footer from '@/components/Footer'
 import React from 'react'
+import { Gold, Swoosh } from '@/components/home/HomeShared'
+import { PageHero, SitePage, containerCls, sectionCls } from '@/components/home/SitePage'
 
 const PrivacyPolicyPage = () => {
     return (
-        <div className='zeeshan'>
-            {/* Navbar */}
-            <Navbar2 />
-            <>
-                <section className="slice !pt-[8rem] md:!pt-[10rem] pb-lg-5 bg-dark">
-                    {/* Container */}
-                    <div className="container">
-                        <div className="row row-grid align-items-center">
-                            <div className="col-lg-12">
-                                {/* Heading */}
-                                <h1 className="h1 text-gradient text-center text-lg-left my-4">
-                                    Privacy Policy
-                                </h1>
-                                {/* Text */}
-                                <p className="lead text-white text-center text-lg-left opacity-8">
-                                    This Privacy Policy explains how SingAlong Connect collects, uses,
-                                    discloses, stores, and protects your information when you use our
-                                    website, applications, software, meetings, webinars, communications
-                                    tools, and related services.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-                <section className="slice slice-sm bg-dark">
-                    <div className="container">
-                        <div className="row mt-4">
-                            <div className="col-lg-12 text-white">
+        <SitePage>
+            <PageHero eyebrow="Legal" title={<>Privacy <Gold>Policy</Gold></>} sub="This Privacy Policy explains how SingAlong Connect collects, uses, discloses, stores, and protects your information when you use our website, applications, software, meetings, webinars, communications tools, and related services." />
+            <section className={`${sectionCls} !pt-[1rem]`}>
+                <Swoosh corner="br" />
+                <div className={containerCls}>
+                    <article className="home-legal mx-auto max-w-[920px] rounded-[26px] border border-[#E2EAF6] bg-white p-[1.5rem] shadow-[0_20px_45px_-28px_rgba(11,28,71,0.4)] md:p-[3rem]">
                                 <p>
                                     <strong>SINGALONG CONNECT PRIVACY POLICY</strong>
                                 </p>
@@ -433,14 +411,10 @@ const PrivacyPolicyPage = () => {
                                         <strong>info@hgsingalong.com</strong>
                                     </em>
                                 </p>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-            </>
-
-            <Footer />
-        </div>
+                    </article>
+                </div>
+            </section>
+        </SitePage>
     )
 }
 
