@@ -37,7 +37,7 @@ export async function GET(req) {
 
         // Opt-in only: the verse appears solely when a workspace has its own
         // curated pool. No workspace context → nothing to show.
-        if (!workspaceId) {
+        if (!workspaceId || !/^[a-f0-9]{24}$/i.test(workspaceId)) {
             return NextResponse.json({ success: true, hasVerses: false }, {
                 status: 200,
                 headers: { 'Cache-Control': 'public, s-maxage=3600' },
@@ -108,6 +108,6 @@ export async function GET(req) {
         });
     } catch (error) {
         console.error('GET /api/v1/bible/daily-verse error:', error);
-        return NextResponse.json({ success: false, message: error?.message || 'failed' }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Could not fetch the daily verse. Try again in a moment.' }, { status: 500 });
     }
 }

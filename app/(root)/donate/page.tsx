@@ -1,6 +1,5 @@
 'use client'
 import { useToast } from '@/components/ui/use-toast'
-import { planslist } from '@/constants'
 import { useUser } from '@clerk/nextjs'
 import axios from 'axios'
 import { useRouter } from 'next/navigation';
@@ -13,16 +12,28 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import MeetingModal from '@/components/MeetingModal'
+import { formatCardNumber, formatCvv, formatExpiry, validateCardFields } from '@/components/payment/cardValidation'
 import { Heart, ShieldCheck } from 'lucide-react'
 import { Gold, Swoosh } from '@/components/home/HomeShared'
 import { PageHero, SitePage, cardCls, containerCls, sectionCls } from '@/components/home/SitePage'
 
 
-interface props {
+interface DonatePageProps {
   searchParams: {
-    plan: string
+    amount?: string
+    // Set when giving from inside a meeting so the gift is attributed to
+    // that meeting's workspace / host.
+    room?: string
+    room_id?: string
+    workspace_id?: string
   }
 }
+
+// ?amount=25 (e.g. from the in-call Give modal) pre-fills the amount.
+const initialAmount = (raw?: string) => {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 && n <= 10000 ? Math.round(n * 100) / 100 : 5;
+};
 
 
 const methodsContent = {
@@ -43,10 +54,12 @@ const methodsContent = {
   },
 }
 
-const page = ({ searchParams }: props) => {
+const DonatePage = ({ searchParams }: DonatePageProps) => {
   const [cardNumber, setCardNumber] = useState('');
   const [expire, setExpire] = useState('');
-  const [donationAmount, setdonationAmount] = useState<number>(5);
+  const [donationAmount, setdonationAmount] = useState<number>(() => initialAmount(searchParams?.amount));
+  const roomId = searchParams?.room || searchParams?.room_id || '';
+  const workspaceId = searchParams?.workspace_id || '';
   const [firstname, setFirstName] = useState('');
   const [lastname, setLastName] = useState('');
   const [email, setEmail] = useState('');
@@ -56,7 +69,8 @@ const page = ({ searchParams }: props) => {
   const [paymentMethod, setPaymentMethod] = useState<'cash'|'zelle'|'venmo' | undefined>(undefined);
   const [isRecurring, setIsRecurring] = useState(false);
   const [frequency, setFrequency] = useState<'weekly' | 'monthly' | 'yearly'>('monthly');
-  const { user } = useUser();
+  // Donor attribution happens server-side from the Clerk session cookie.
+  useUser();
   const { toast } = useToast();
   const router = useRouter();
 
@@ -84,40 +98,43 @@ const page = ({ searchParams }: props) => {
 
 
   const handleCardNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const input = e.target.value.replace(/\D/g, ''); // Remove all non-digit characters
-    const formattedCardNumber = input.replace(/(\d{4})(?=\d)/g, '$1-'); // Add hyphen every 4 digits
-    setCardNumber(formattedCardNumber.slice(0, 19)); // Limit to 19 characters (16 digits + 3 hyphens)
+    setCardNumber(formatCardNumber(e.target.value));
   };
 
   const handleExpiryDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const input = e.target.value.replace(/\D/g, ''); // Remove all non-digit characters
-    const formattedExpiryDate = input.replace(/(\d{2})(?=\d)/, '$1/'); // Add slash after 2 digits
-    setExpire(formattedExpiryDate.slice(0, 5)); // Limit to 5 characters (MM/YY)
+    setExpire(formatExpiry(e.target.value));
   };
 
 
 
   const handlePayment = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (loading) return;
+
+    const amount = Number(donationAmount);
+    if (!Number.isFinite(amount) || amount < 1 || amount > 10000 || Math.round(amount * 100) !== Math.round(amount * 100 * 1e6) / 1e6) {
+      toast({ title: 'Please enter an amount between $1 and $10,000 (max 2 decimals).' });
+      return;
+    }
+    const { card, error } = validateCardFields(cardNumber, expire, cvv);
+    if (!card) {
+      toast({ title: error || 'Please check your card details.' });
+      return;
+    }
+
+    setLoading(true);
     try {
-      e.preventDefault();
-      setLoading(true);
-
-      if (!cardNumber || !cvv || !expire) {
-        toast({
-          title: 'please fill all fields.'
-        })
-        return
-      }
-
       const payload = {
-        cardNumber: cardNumber.replaceAll('-', ''),
-        expiryMonth: expire.split('/')[0],
-        expiryYear: expire.split('/')[1],
-        cvv: cvv,
-        amount: donationAmount,
+        cardNumber: card.number,
+        expiryMonth: card.expiryMonth,
+        expiryYear: card.expiryYear,
+        cvv: card.cvv,
+        amount,
         email: email,
         firstName: `${firstname || ''}`,
         lastName: `${lastname || ''}`,
+        ...(roomId && { room_id: roomId }),
+        ...(workspaceId && { workspace_id: workspaceId }),
         ...(isRecurring && { frequency }),
       };
 
@@ -125,27 +142,26 @@ const page = ({ searchParams }: props) => {
       const res = await axios.post(endpoint, payload, {
         headers: { 'Content-Type': 'application/json' },
       });
-      setLoading(false);
 
-      if (res.data.success) {
-        const donorName = encodeURIComponent(`${firstname || ''} ${lastname || ''}`.trim());
+      if (res.data?.success) {
         if (isRecurring) {
           toast({
             title: '🎉 Partnership Support Received Successfully!',
-            description: `Your ${frequency} partnership of $${donationAmount} is scheduled.`,
+            description: `Your ${frequency} partnership of $${amount} is scheduled.`,
           });
-          router.push(`/success?subscription_id=${res.data.subscriptionId}&recurring=1&amount=${donationAmount}&name=${donorName}&frequency=${frequency}`);
-        } else {
-          router.push(`/success?session_id=${res.data.transactionId}&amount=${donationAmount}&name=${donorName}`);
         }
+        // /success looks the gift up server-side by this one-time receipt token.
+        const receipt = res.data.receipt ? `&receipt=${encodeURIComponent(res.data.receipt)}` : '';
+        router.push(`/success?type=donation${receipt}`);
+        return;
       }
-
+      toast({ title: res.data?.message || 'Donation failed. Please try again.' });
     } catch (error: any) {
-      setLoading(false)
       toast({
-        title: error?.response?.data?.message || error?.message || 'Donation failed. Please try again.',
+        title: error?.response?.data?.message || 'Donation failed. Please try again.',
       });
-      console.log(error.message);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -190,7 +206,7 @@ const page = ({ searchParams }: props) => {
                 <label className={labelCls}>Amount ($)*</label>
                 <div className="relative">
                   <span className="absolute left-[1rem] top-1/2 -translate-y-1/2 font-semibold text-[#5B6880]">$</span>
-                  <input type="number" className={`${fieldCls} !pl-[2rem]`} placeholder="0.00" min={5} required value={donationAmount} onChange={(e) => setdonationAmount(+e.target.value)} />
+                  <input type="number" inputMode="decimal" className={`${fieldCls} !pl-[2rem]`} placeholder="0.00" min={1} max={10000} step="0.01" required value={donationAmount} onChange={(e) => setdonationAmount(+e.target.value)} />
                 </div>
               </div>
 
@@ -226,17 +242,17 @@ const page = ({ searchParams }: props) => {
 
               <div>
                 <label className={labelCls}>Card Number*</label>
-                <input type="text" className={fieldCls} placeholder="xxxx-xxxx-xxxx-xxxx" required value={cardNumber} onChange={handleCardNumberChange} />
+                <input type="text" inputMode="numeric" autoComplete="cc-number" className={fieldCls} placeholder="xxxx-xxxx-xxxx-xxxx" required value={cardNumber} onChange={handleCardNumberChange} />
               </div>
 
               <div className="grid grid-cols-2 gap-[1rem]">
                 <div>
                   <label className={labelCls}>Expiration (MM/YY)*</label>
-                  <input type="text" className={fieldCls} placeholder="12/25" required value={expire} onChange={handleExpiryDateChange} />
+                  <input type="text" inputMode="numeric" autoComplete="cc-exp" pattern="(0[1-9]|1[0-2])/[0-9]{2}" className={fieldCls} placeholder="MM/YY" required value={expire} onChange={handleExpiryDateChange} />
                 </div>
                 <div>
                   <label className={labelCls}>CVV*</label>
-                  <input type="number" className={fieldCls} placeholder="•••" required value={cvv} onChange={(e) => setCvv(e.target.value)} maxLength={3} />
+                  <input type="text" inputMode="numeric" autoComplete="cc-csc" pattern="[0-9]{3,4}" maxLength={4} className={fieldCls} placeholder="•••" required value={cvv} onChange={(e) => setCvv(formatCvv(e.target.value))} />
                 </div>
               </div>
 
@@ -305,8 +321,7 @@ const page = ({ searchParams }: props) => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 items-center gap-6">
-                <img className="logo-brand mx-auto h-6 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/paypal.svg" alt="PayPal" />
+              <div className="grid grid-cols-2 items-center gap-6">
                 <img className="logo-brand mx-auto h-6 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/visa.svg" alt="Visa" />
                 <img className="logo-brand mx-auto h-6 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/mastercard.svg" alt="Mastercard" />
               </div>
@@ -334,4 +349,4 @@ const page = ({ searchParams }: props) => {
   )
 }
 
-export default page
+export default DonatePage

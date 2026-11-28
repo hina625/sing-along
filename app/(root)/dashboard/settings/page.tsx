@@ -5,7 +5,7 @@ import { useUser } from '@clerk/nextjs';
 import axios from 'axios';
 import { subscriptionContext } from '@/providers/SubscriptionProvider';
 import { WorkspaceContext } from '@/providers/WorkspaceProvider';
-import { planslist } from '@/constants';
+import { getPlan } from '@/constants';
 import Link from 'next/link';
 import Image from 'next/image';
 import Loader from '@/components/Loader';
@@ -20,7 +20,7 @@ const WORKSPACE_MODES: Array<{ value: 'worship' | 'business' | 'community'; labe
 
 const SettingsPage = () => {
   const { user, isLoaded } = useUser();
-  const { subscription } = useContext(subscriptionContext);
+  const { subscription, details } = useContext(subscriptionContext);
   const { activeWorkspace, refresh: refreshWorkspaces } = useContext(WorkspaceContext);
   const { toast } = useToast();
 
@@ -61,7 +61,6 @@ const SettingsPage = () => {
       setWsUpdating(true);
       const body: Record<string, unknown> = {
         id: activeWorkspace._id,
-        user_id: user.id,
         name: wsName.trim(),
         mode: wsMode,
       };
@@ -90,7 +89,12 @@ const SettingsPage = () => {
 
   if (!isLoaded) return <Loader />;
 
-  const currentPlan = planslist[subscription as keyof typeof planslist] || planslist['free'];
+  // Single source of truth: planslist via getPlan (DB 'free' → "Starter"),
+  // matching the sidebar's "Starter / Free" label.
+  const currentPlan = getPlan(subscription);
+  const isFreePlan = !currentPlan.price;
+  const isYearly = !isFreePlan && details?.billing === 'yearly' && !!currentPlan.yearlyPrice;
+  const renewsOn = !isFreePlan && details?.subscription_expire ? new Date(details.subscription_expire) : null;
 
   const handleUpdateProfile = async () => {
     try {
@@ -202,10 +206,16 @@ const SettingsPage = () => {
             <div className='flex flex-col sm:flex-row justify-between items-start gap-3 mb-4'>
               <div>
                 <h3 className='text-xl sm:text-2xl font-bold text-white'>{currentPlan.title}</h3>
-                <p className='text-orange-400 text-xs sm:text-sm font-medium'>Active Subscription</p>
+                <p className='text-orange-400 text-xs sm:text-sm font-medium'>
+                  {isFreePlan
+                    ? 'Free plan'
+                    : `Active Subscription${renewsOn && !isNaN(renewsOn.getTime()) ? ` · renews ${renewsOn.toLocaleDateString()}` : ''}`}
+                </p>
               </div>
               <div className='bg-orange-500 text-white px-3 py-1.5 rounded-full font-bold text-base sm:text-lg'>
-                ${currentPlan.price}<span className='text-xs font-normal'>/mo</span>
+                {isFreePlan ? 'Free' : isYearly
+                  ? <>${currentPlan.yearlyPrice}<span className='text-xs font-normal'>/yr</span></>
+                  : <>${currentPlan.price}<span className='text-xs font-normal'>/mo</span></>}
               </div>
             </div>
 
@@ -235,7 +245,7 @@ const SettingsPage = () => {
           </div>
 
           <Link href="/plans" className='mt-6 w-full py-3 rounded-xl bg-gradient-to-r from-orange-600 to-orange-400 text-white font-bold text-center shadow-lg hover:shadow-orange-500/20 hover:scale-[1.02] transition-all text-sm'>
-            Manage Subscription
+            {isFreePlan ? 'Upgrade Plan' : 'Manage Subscription'}
           </Link>
         </div>
 

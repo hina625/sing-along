@@ -7,17 +7,23 @@ import workspaceMemberModel from "@/lib/workspaceMemberModel";
 import workspaceInvitationModel from "@/lib/workspaceInvitationModel";
 import sendEmail from "@/lib/sendEmail";
 import { resolveUserPlan } from "@/lib/planLimits";
+import { requireUser } from "@/lib/auth";
+import { badRequest, escapeHtml, isObjectId, serverError } from "@/lib/requestGuards";
 
 /**
- * POST   { workspace_id, user_id, email, role? }   create invite (admin only)
- * GET    ?workspace_id=...&user_id=...             list pending invites (admin only)
- * DELETE { workspace_id, user_id, invite_id }      revoke invite (admin only)
+ * Caller = signed-in user (Clerk cookie / Bearer). Body/query `user_id` is
+ * accepted for old clients but ignored.
+ *
+ * POST   { workspace_id, email, role? }   create invite (admin only)
+ * GET    ?workspace_id=...               list pending invites (admin only)
+ * DELETE { workspace_id, invite_id }     revoke invite (admin only)
  */
 
 const ROLES = ['admin', 'host', 'cohost', 'member', 'guest'];
 const INVITE_TTL_DAYS = 7;
 
 async function isAdmin(workspaceId, userId) {
+    if (!isObjectId(String(workspaceId || ''))) return false;
     const m = await workspaceMemberModel.findOne({ workspaceId, userId }).lean();
     return m && m.role === 'admin';
 }
@@ -34,8 +40,19 @@ async function findClerkUserByEmail(email) {
     }
 }
 
-function buildInviteEmail({ workspaceName, inviterName, role, acceptUrl }) {
-    const text = `Hello,
+function buildInviteEmail({ workspaceName: rawWorkspaceName, inviterName: rawInviterName, role: rawRole, acceptUrl: rawAcceptUrl }) {
+    // Plain-text body uses the raw values; the HTML body gets escaped copies.
+    const text = buildInviteText({ workspaceName: rawWorkspaceName, inviterName: rawInviterName, role: rawRole, acceptUrl: rawAcceptUrl });
+    const workspaceName = escapeHtml(rawWorkspaceName);
+    const inviterName = rawInviterName ? escapeHtml(rawInviterName) : '';
+    const role = escapeHtml(rawRole);
+    const acceptUrl = escapeHtml(rawAcceptUrl);
+    const html = buildInviteHtml({ workspaceName, inviterName, role, acceptUrl });
+    return { text, html };
+}
+
+function buildInviteText({ workspaceName, inviterName, role, acceptUrl }) {
+    return `Hello,
 
 ${inviterName || 'A teammate'} has invited you to join the workspace "${workspaceName}" on Singalong as a ${role}.
 
@@ -49,7 +66,10 @@ This invitation expires in ${INVITE_TTL_DAYS} days.
 Be blessed,
 The Singalong team
 `;
-    const html = `
+}
+
+function buildInviteHtml({ workspaceName, inviterName, role, acceptUrl }) {
+    return `
         <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#1A1A1A">
             <h2 style="color:#5A2D82;margin:0 0 12px">You're invited to ${workspaceName}</h2>
             <p>${inviterName || 'A teammate'} has invited you to join the <strong>${workspaceName}</strong> workspace on Singalong as a <strong>${role}</strong>.</p>
@@ -68,16 +88,24 @@ The Singalong team
             </p>
         </div>
     `;
-    return { text, html };
 }
 
 export async function POST(req) {
     try {
-        await connectDB();
-        const { workspace_id, user_id, email, role = 'member' } = await req.json();
-        if (!workspace_id || !user_id || !email) {
-            return NextResponse.json({ success: false, message: 'workspace_id, user_id, email required' }, { status: 400 });
+        const { userId: user_id, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
         }
+        const { workspace_id, email, role = 'member' } = body || {};
+        if (!workspace_id || !email) {
+            return badRequest('workspace_id and email required');
+        }
+        if (!isObjectId(String(workspace_id))) return badRequest('Invalid workspace_id');
+        await connectDB();
         const cleanEmail = String(email).trim().toLowerCase();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
             return NextResponse.json({ success: false, message: 'Invalid email' }, { status: 400 });
@@ -172,7 +200,9 @@ export async function POST(req) {
         });
 
         try {
-            await sendEmail(cleanEmail, `You're invited to ${workspace.name} on Singalong`, text, html);
+            // Subject is a header, not HTML — just strip control chars.
+            const subjectName = String(workspace.name || '').replace(/[\r\n\t]+/g, ' ').slice(0, 80);
+            await sendEmail(cleanEmail, `You're invited to ${subjectName} on Singalong`, text, html);
         } catch (mailErr) {
             console.error('Invite email failed:', mailErr);
             // Keep the invite row — admin can resend or copy the link.
@@ -193,19 +223,19 @@ export async function POST(req) {
         }, { status: 201 });
     } catch (error) {
         console.error('POST /api/v1/workspace/invite error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not create invite');
     }
 }
 
 export async function GET(req) {
     try {
-        await connectDB();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
         const { searchParams } = new URL(req.url);
         const workspaceId = searchParams.get('workspace_id');
-        const userId = searchParams.get('user_id');
-        if (!workspaceId || !userId) {
-            return NextResponse.json({ success: false, message: 'workspace_id and user_id required' }, { status: 400 });
-        }
+        if (!workspaceId) return badRequest('workspace_id required');
+        if (!isObjectId(workspaceId)) return badRequest('Invalid workspace_id');
+        await connectDB();
         if (!(await isAdmin(workspaceId, userId))) {
             return NextResponse.json({ success: false, message: 'Forbidden — admin only' }, { status: 403 });
         }
@@ -221,17 +251,27 @@ export async function GET(req) {
             .lean();
         return NextResponse.json({ success: true, invites }, { status: 200 });
     } catch (error) {
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        console.error('GET /api/v1/workspace/invite error:', error);
+        return serverError('Could not load invites');
     }
 }
 
 export async function DELETE(req) {
     try {
-        await connectDB();
-        const { workspace_id, user_id, invite_id } = await req.json();
-        if (!workspace_id || !user_id || !invite_id) {
-            return NextResponse.json({ success: false, message: 'workspace_id, user_id, invite_id required' }, { status: 400 });
+        const { userId: user_id, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
         }
+        const { workspace_id, invite_id } = body || {};
+        if (!workspace_id || !invite_id) {
+            return badRequest('workspace_id and invite_id required');
+        }
+        if (!isObjectId(String(workspace_id)) || !isObjectId(String(invite_id))) return badRequest('Invalid id');
+        await connectDB();
         if (!(await isAdmin(workspace_id, user_id))) {
             return NextResponse.json({ success: false, message: 'Forbidden — admin only' }, { status: 403 });
         }
@@ -241,6 +281,7 @@ export async function DELETE(req) {
         );
         return NextResponse.json({ success: true }, { status: 200 });
     } catch (error) {
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        console.error('DELETE /api/v1/workspace/invite error:', error);
+        return serverError('Could not revoke invite');
     }
 }

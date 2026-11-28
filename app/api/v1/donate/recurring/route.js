@@ -1,10 +1,23 @@
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { APIContracts, APIControllers, Constants as SDKConstants } from 'authorizenet';
 import connectDB from '@/lib/connnectDB';
 import donationModel from '@/lib/donationModel';
 import { notify } from '@/lib/notify';
 import sendEmail from '@/lib/sendEmail';
-import { getAuth } from '@clerk/nextjs/server';
+import { getCallerId } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+import { resolveDonationTarget, cleanDonor } from '@/lib/donationContext';
+import {
+    badRequest,
+    executeGateway,
+    isObjectId,
+    paymentRateLimit,
+    cardRateLimit,
+    serverError,
+    validateAmount,
+    validateCard,
+} from '@/lib/requestGuards';
 
 function formatDate(date) {
     const year = date.getFullYear();
@@ -17,11 +30,15 @@ function formatDate(date) {
  * Recurring donations via Authorize.Net ARB (Automated Recurring Billing).
  *
  * POST   { cardNumber, expiryMonth, expiryYear, cvv, amount, email,
- *          firstName, lastName, frequency: 'weekly'|'monthly'|'yearly' }
+ *          firstName, lastName, frequency: 'weekly'|'monthly'|'yearly',
+ *          room_id?, workspace_id? }
  *        → creates an ARB subscription that bills indefinitely until cancelled.
+ *          Donor = signed-in caller (cookie or Bearer), if any.
  *
- * DELETE { subscriptionId, donorUserId? }
- *        → cancels an active subscription.
+ * DELETE { subscriptionId }
+ *        → cancels an active subscription. Caller must be signed in and be the
+ *          donor recorded on the row, or an admin / donations:manage member of
+ *          the donation's workspace. Any body `donorUserId` is ignored.
  */
 
 function getMerchantAuth() {
@@ -36,7 +53,6 @@ function intervalForFrequency(frequency) {
     // unit: 'days' (1-365) | 'months' (1-12). Yearly = 12 months.
     if (frequency === 'weekly')  return { length: 7, unit: APIContracts.ARBSubscriptionUnitEnum.DAYS };
     if (frequency === 'yearly')  return { length: 12, unit: APIContracts.ARBSubscriptionUnitEnum.MONTHS };
-    // default monthly
     return { length: 1, unit: APIContracts.ARBSubscriptionUnitEnum.MONTHS };
 }
 
@@ -50,22 +66,29 @@ function nextChargeAfter(frequency, fromDate = new Date()) {
 
 export async function POST(req) {
     try {
-        const body = await req.json();
-        const {
-            cardNumber, expiryMonth, expiryYear, cvv,
-            amount, email, firstName, lastName,
-            frequency = 'monthly',
-        } = body;
+        const limited = paymentRateLimit(req, { userId: getCallerId(req) });
+        if (limited) return limited;
 
-        if (!cardNumber || !expiryMonth || !expiryYear || !cvv || !amount) {
-            return NextResponse.json({ success: false, message: 'Missing required fields' }, { status: 400 });
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
         }
-        if (Number(amount) <= 0) {
-            return NextResponse.json({ success: false, message: 'Amount must be greater than 0' }, { status: 400 });
-        }
+        const frequency = body?.frequency || 'monthly';
         if (!['weekly', 'monthly', 'yearly'].includes(frequency)) {
-            return NextResponse.json({ success: false, message: 'Invalid frequency' }, { status: 400 });
+            return badRequest('Invalid frequency');
         }
+        const { value: amount, error: amountError } = validateAmount(body?.amount);
+        if (amountError) return badRequest(amountError);
+        const { card, error: cardError } = validateCard(body || {});
+        if (cardError) return badRequest(cardError);
+        const cardLimited = cardRateLimit(card);
+        if (cardLimited) return cardLimited;
+        const { email, firstName, lastName } = cleanDonor(body || {});
+
+        const donorUserId = getCallerId(req);
+        const target = await resolveDonationTarget(body);
 
         // ---- Build ARB request ----
         const interval = intervalForFrequency(frequency);
@@ -83,16 +106,16 @@ export async function POST(req) {
         schedule.setTrialOccurrences(0);
 
         const creditCard = new APIContracts.CreditCardType();
-        creditCard.setCardNumber(cardNumber);
-        creditCard.setExpirationDate(`${expiryMonth}-${expiryYear}`);
-        creditCard.setCardCode(cvv);
+        creditCard.setCardNumber(card.number);
+        creditCard.setExpirationDate(card.expiration);
+        creditCard.setCardCode(card.cvv);
 
         const payment = new APIContracts.PaymentType();
         payment.setCreditCard(creditCard);
 
         const billTo = new APIContracts.NameAndAddressType();
-        billTo.setFirstName((firstName || '').slice(0, 50));
-        billTo.setLastName((lastName || '').slice(0, 50));
+        billTo.setFirstName(firstName);
+        billTo.setLastName(lastName);
 
         const customerData = new APIContracts.CustomerType();
         if (email) customerData.setEmail(email);
@@ -100,7 +123,7 @@ export async function POST(req) {
         const subscription = new APIContracts.ARBSubscriptionType();
         subscription.setName(`Singalong ${frequency} gift`);
         subscription.setPaymentSchedule(schedule);
-        subscription.setAmount(Number(amount));
+        subscription.setAmount(amount);
         subscription.setPayment(payment);
         subscription.setBillTo(billTo);
         if (email) subscription.setCustomer(customerData);
@@ -112,53 +135,56 @@ export async function POST(req) {
         const ctrl = new APIControllers.ARBCreateSubscriptionController(createReq.getJSON());
         ctrl.setEnvironment(SDKConstants.endpoint.production);
 
-        const result = await new Promise((resolve, reject) => {
-            ctrl.execute(() => {
-                const apiResponse = ctrl.getResponse();
-                const response = new APIContracts.ARBCreateSubscriptionResponse(apiResponse);
-                if (!response) return reject({ success: false, error: 'No response from gateway' });
-
-                if (response.getMessages().getResultCode() === APIContracts.MessageTypeEnum.OK) {
-                    resolve({ success: true, subscriptionId: response.getSubscriptionId() });
-                } else {
-                    const msg = response.getMessages().getMessage()?.[0];
-                    reject({
-                        success: false,
-                        error: msg ? `${msg.getCode()}: ${msg.getText()}` : 'Subscription create failed',
-                    });
-                }
-            });
-        });
+        let subscriptionId;
+        try {
+            const response = await executeGateway(ctrl, APIContracts.ARBCreateSubscriptionResponse);
+            if (response?.getMessages?.()?.getResultCode?.() === APIContracts.MessageTypeEnum.OK && response.getSubscriptionId?.()) {
+                subscriptionId = response.getSubscriptionId();
+            } else {
+                const msg = response?.getMessages?.()?.getMessage?.()?.[0];
+                return NextResponse.json({ success: false, message: msg ? msg.getText() : 'Subscription could not be created' }, { status: 402 });
+            }
+        } catch (gwErr) {
+            console.error('recurring gateway error:', gwErr);
+            return NextResponse.json({ success: false, message: gwErr?.error || 'Subscription failed' }, { status: 502 });
+        }
 
         // ---- Persist ----
-        await connectDB();
-        const { userId } = (typeof getAuth === 'function') ? getAuth(req) : { userId: null };
-
-        const created = await donationModel.create({
-            transactionId: null,
-            subscriptionId: result.subscriptionId,
-            isRecurring: true,
-            frequency,
-            nextChargeDate: nextChargeAfter(frequency, today),
-            donorUserId: userId || null,
-            firstName: firstName || '',
-            lastName: lastName || '',
-            email: email || '',
-            amount: Number(amount),
-            method: 'card',
-            // Authorize.Net charges the first occurrence on/near the start date — but
-            // not synchronously here. Mark as 'pending' until a Silent Post / IPN
-            // confirms the first charge. (Matches webhook plumbing pattern from recordings.)
-            status: 'pending',
-        });
+        const receiptToken = crypto.randomBytes(16).toString('hex');
+        let created = null;
+        try {
+            await connectDB();
+            created = await donationModel.create({
+                transactionId: null,
+                subscriptionId,
+                isRecurring: true,
+                frequency,
+                nextChargeDate: nextChargeAfter(frequency, today),
+                donorUserId: donorUserId || null,
+                hostUserId: target.hostUserId,
+                workspaceId: target.workspaceId,
+                firstName,
+                lastName,
+                email,
+                amount,
+                method: 'card',
+                // Authorize.Net charges the first occurrence on/near the start date — but
+                // not synchronously here. Mark as 'pending' until a Silent Post / IPN
+                // confirms the first charge.
+                status: 'pending',
+                receiptToken,
+            });
+        } catch (dbErr) {
+            console.error('CRITICAL: ARB subscription created but not persisted', { subscriptionId, err: dbErr?.message });
+        }
 
         // Thank-you notification for signed-in donors.
-        if (userId) {
+        if (donorUserId) {
             await notify({
-                userId,
+                userId: donorUserId,
                 type: 'donation.received',
                 title: '🎉 Partnership Support Received Successfully!',
-                body: `Thank you for partnering with Hallelujah Gospel Globally. ${frequency[0].toUpperCase() + frequency.slice(1)} Partnership Amount: $${Number(amount).toLocaleString()}.`,
+                body: `Thank you for partnering with Hallelujah Gospel Globally. ${frequency[0].toUpperCase() + frequency.slice(1)} Partnership Amount: $${amount.toLocaleString()}.`,
                 link: '/dashboard',
                 icon: '🎉',
             });
@@ -167,7 +193,7 @@ export async function POST(req) {
         // Send confirmation email to donor.
         if (email) {
             try {
-                const fullName = `${firstName || ''} ${lastName || ''}`.trim();
+                const fullName = `${firstName} ${lastName}`.trim();
                 const message = `🎉 Partnership Support Received Successfully!
 
 Hello ${fullName},
@@ -184,71 +210,103 @@ The Hallelujah Gospel Globally Team`;
 
                 await sendEmail(email, '🎉 Partnership Support Received Successfully!', message);
             } catch (mailErr) {
-                console.log('error during send mail : ', mailErr.message);
+                console.error('recurring donation email failed (non-fatal):', mailErr?.message);
             }
         }
 
         return NextResponse.json({
             success: true,
-            subscriptionId: result.subscriptionId,
-            donation: created,
+            subscriptionId,
+            receipt: created ? receiptToken : null,
+            donation: created ? {
+                _id: created._id,
+                subscriptionId,
+                frequency,
+                amount,
+                status: created.status,
+                nextChargeDate: created.nextChargeDate,
+            } : null,
         }, { status: 201 });
     } catch (error) {
         console.error('POST /api/v1/donate/recurring error:', error);
-        const message = error?.error || error?.message || 'Subscription failed';
-        return NextResponse.json({ success: false, message }, { status: 500 });
+        return serverError('Recurring partnership could not be set up. Please try again.');
     }
 }
 
 export async function DELETE(req) {
     try {
-        const body = await req.json();
-        const { subscriptionId, donorUserId } = body || {};
-        if (!subscriptionId) {
-            return NextResponse.json({ success: false, message: 'subscriptionId is required' }, { status: 400 });
+        const userId = getCallerId(req);
+        if (!userId) {
+            return NextResponse.json({ success: false, message: 'Sign in required' }, { status: 401 });
+        }
+
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
+        }
+        // `id` (donation row _id) accepted as a fallback for older app builds.
+        const subscriptionId = body?.subscriptionId != null && body.subscriptionId !== '' ? String(body.subscriptionId) : null;
+        const rowId = isObjectId(body?.id) ? body.id : null;
+        if (!subscriptionId && !rowId) {
+            return badRequest('subscriptionId is required');
         }
 
         await connectDB();
-        // Authorization: signed-in donor may cancel their own subscription.
-        // Until per-host attribution exists, we accept the donorUserId from the body
-        // and verify it matches the saved row.
-        const row = await donationModel.findOne({ subscriptionId }).lean();
-        if (!row) {
+        const row = subscriptionId
+            ? await donationModel.findOne({ subscriptionId }).lean()
+            : await donationModel.findOne({ _id: rowId, isRecurring: true }).lean();
+        if (!row || !row.subscriptionId) {
             return NextResponse.json({ success: false, message: 'Subscription not found' }, { status: 404 });
         }
-        if (row.donorUserId && donorUserId && row.donorUserId !== donorUserId) {
+
+        // Authorization:
+        //   - the donor themselves (signed-in gifts), or
+        //   - the recipient host recorded on the gift (personal-room gifts —
+        //     also how anonymous/guest gifts get cancelled), or
+        //   - a workspace admin / donations:manage member of the gift's workspace.
+        let allowed = !!row.donorUserId && row.donorUserId === userId;
+        if (!allowed && row.hostUserId && row.hostUserId === userId) allowed = true;
+        if (!allowed && row.workspaceId) {
+            allowed = await hasPermission({
+                workspaceId: String(row.workspaceId), userId, resource: 'donations', action: 'manage',
+            });
+        }
+        if (!allowed) {
             return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+        }
+        if (row.status === 'cancelled') {
+            return NextResponse.json({ success: true, alreadyCancelled: true }, { status: 200 });
         }
 
         // ---- Cancel via ARB ----
         const cancelReq = new APIContracts.ARBCancelSubscriptionRequest();
         cancelReq.setMerchantAuthentication(getMerchantAuth());
-        cancelReq.setSubscriptionId(subscriptionId);
+        cancelReq.setSubscriptionId(row.subscriptionId);
 
         const ctrl = new APIControllers.ARBCancelSubscriptionController(cancelReq.getJSON());
         ctrl.setEnvironment(SDKConstants.endpoint.production);
 
-        await new Promise((resolve, reject) => {
-            ctrl.execute(() => {
-                const apiResponse = ctrl.getResponse();
-                const response = new APIContracts.ARBCancelSubscriptionResponse(apiResponse);
-                if (response.getMessages().getResultCode() === APIContracts.MessageTypeEnum.OK) {
-                    resolve();
-                } else {
-                    const msg = response.getMessages().getMessage()?.[0];
-                    reject({ error: msg ? `${msg.getCode()}: ${msg.getText()}` : 'Cancel failed' });
-                }
-            });
-        });
+        try {
+            const response = await executeGateway(ctrl, APIContracts.ARBCancelSubscriptionResponse);
+            if (response?.getMessages?.()?.getResultCode?.() !== APIContracts.MessageTypeEnum.OK) {
+                const msg = response?.getMessages?.()?.getMessage?.()?.[0];
+                return NextResponse.json({ success: false, message: msg ? msg.getText() : 'Cancel failed' }, { status: 502 });
+            }
+        } catch (gwErr) {
+            console.error('recurring cancel gateway error:', gwErr);
+            return NextResponse.json({ success: false, message: gwErr?.error || 'Cancel failed' }, { status: 502 });
+        }
 
         await donationModel.updateOne(
-            { subscriptionId },
+            { subscriptionId: row.subscriptionId },
             { status: 'cancelled', cancelledAt: new Date(), nextChargeDate: null }
         );
 
         return NextResponse.json({ success: true }, { status: 200 });
     } catch (error) {
         console.error('DELETE /api/v1/donate/recurring error:', error);
-        return NextResponse.json({ success: false, message: error?.error || error?.message || 'Cancel failed' }, { status: 500 });
+        return serverError('Cancel failed. Please try again.');
     }
 }

@@ -1,40 +1,36 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/connnectDB";
 import roomModel from "@/lib/roomModel";
+import { getCallerId, requireUser, isRoomHost, forbidden } from "@/lib/auth";
 
 /**
  * Meeting passcode policy (orthogonal to the waiting room — see roomModel).
  *
- * GET  ?room_id=                          → { success, passcodeEnabled }
- *   Public-safe: tells a joining client whether to prompt for a passcode.
- *   Never returns the passcode value to non-hosts.
+ * GET  ?room_id=   → { success, passcodeEnabled }            (anyone)
+ *                  → { success, passcodeEnabled, passcode }  (signed-in host only)
+ *   Host-ness comes from the Clerk session; `user_id` is ignored.
  *
- * GET  ?room_id=&user_id=<host clerk id>  → { success, passcodeEnabled, passcode }
- *   Host only — includes the value so the host can view/share it. Falls back to
- *   the public-safe shape if user_id isn't the room creator.
- *
- * POST { room_id, callerUserId, passcodeEnabled, passcode? }
- *   Host only. Enables/disables protection and sets the code. Disabling clears
- *   the stored passcode. Authorization mirrors waiting-room/policy.
+ * POST { room_id, passcodeEnabled, passcode? }
+ *   Signed-in host only. Enables/disables protection and sets the code.
+ *   Disabling clears the stored passcode. `callerUserId` is ignored.
  */
 
 export async function GET(req) {
     try {
         const { searchParams } = new URL(req.url);
         const room_id = searchParams.get('room_id');
-        const user_id = searchParams.get('user_id');
         if (!room_id) {
             return NextResponse.json({ success: false, message: 'room_id is required' }, { status: 400 });
         }
         await connectDB();
         const room = await roomModel
-            .findOne({ room_id }, { user_id: 1, passcodeEnabled: 1, passcode: 1 })
+            .findOne({ room_id }, { user_id: 1, workspaceId: 1, passcodeEnabled: 1, passcode: 1 })
             .lean();
         if (!room) {
             return NextResponse.json({ success: false, message: 'Room not found' }, { status: 404 });
         }
         const passcodeEnabled = !!room.passcodeEnabled;
-        const isHost = !!(user_id && room.user_id && user_id === room.user_id);
+        const isHost = await isRoomHost(room, getCallerId(req));
         return NextResponse.json(
             isHost
                 ? { success: true, passcodeEnabled, passcode: room.passcode || '' }
@@ -43,22 +39,25 @@ export async function GET(req) {
         );
     } catch (error) {
         console.error('GET /api/v1/meeting/passcode error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Could not load passcode settings' }, { status: 500 });
     }
 }
 
 export async function POST(req) {
     try {
-        const { room_id, callerUserId, passcodeEnabled, passcode } = await req.json();
-        if (!room_id || !callerUserId || typeof passcodeEnabled !== 'boolean') {
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+
+        const { room_id, passcodeEnabled, passcode } = await req.json().catch(() => ({}));
+        if (!room_id || typeof passcodeEnabled !== 'boolean') {
             return NextResponse.json(
-                { success: false, message: 'room_id, callerUserId and passcodeEnabled (boolean) are required' },
+                { success: false, message: 'room_id and passcodeEnabled (boolean) are required' },
                 { status: 400 }
             );
         }
 
         // When enabling, a non-empty passcode is mandatory.
-        const code = (passcode ?? '').toString().trim();
+        const code = (passcode ?? '').toString().trim().slice(0, 64);
         if (passcodeEnabled && !code) {
             return NextResponse.json(
                 { success: false, message: 'A passcode is required when protection is enabled.' },
@@ -67,12 +66,12 @@ export async function POST(req) {
         }
 
         await connectDB();
-        const room = await roomModel.findOne({ room_id }, { user_id: 1 }).lean();
+        const room = await roomModel.findOne({ room_id }, { user_id: 1, workspaceId: 1 }).lean();
         if (!room) {
             return NextResponse.json({ success: false, message: 'Room not found' }, { status: 404 });
         }
-        if (room.user_id !== callerUserId) {
-            return NextResponse.json({ success: false, message: 'Forbidden — host only' }, { status: 403 });
+        if (!(await isRoomHost(room, userId))) {
+            return forbidden('Forbidden — host only');
         }
 
         await roomModel.updateOne(
@@ -86,6 +85,6 @@ export async function POST(req) {
         );
     } catch (error) {
         console.error('POST /api/v1/meeting/passcode error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Could not update the passcode' }, { status: 500 });
     }
 }

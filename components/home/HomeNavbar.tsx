@@ -25,7 +25,8 @@ const HomeNavbar = ({ overlay = false }: { overlay?: boolean }) => {
     setPath(window.location.pathname)
   }, [])
 
-  const signInHref = `/sign-in?redirect_url=${process.env.NEXT_PUBLIC_BASE_URL}/dashboard`
+  // Relative redirect so it can never be built as http:// behind the proxy.
+  const signInHref = `/sign-in?redirect_url=${encodeURIComponent('/dashboard')}`
 
   const actions = isMounted && (
     user ? (

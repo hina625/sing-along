@@ -1,17 +1,19 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/connnectDB";
-import roomModel from "@/lib/roomModel";
+import roomModel, { BREAKOUT_CHILD_RE } from "@/lib/roomModel";
 import recordingModel from "@/lib/recordingModel";
 import noteModel from "@/lib/noteModel";
 import prayerRequestModel from "@/lib/prayerRequestModel";
 import donationModel from "@/lib/donationModel";
 import messageModel from "@/lib/messageModel";
-import { requirePermission } from "@/lib/permissions";
+import { hasPermission } from "@/lib/permissions";
+import { requireUser, requireMember } from "@/lib/auth";
+import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
 
 /**
  * Workspace activity feed.
  *
- * GET /api/v1/activity?workspace_id=...&host_user_id=...&limit=80
+ * GET /api/v1/activity?workspace_id=...&limit=80   (auth required)
  *
  * Aggregates recent events across the workspace from existing models.
  * No new ActivityModel — events are derived on read so we don't have to
@@ -24,35 +26,34 @@ import { requirePermission } from "@/lib/permissions";
  */
 export async function GET(req) {
     try {
-        await connectDB();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+
         const { searchParams } = new URL(req.url);
         const workspaceId = searchParams.get('workspace_id');
-        const hostUserId = searchParams.get('host_user_id');
-        const limit = Math.min(parseInt(searchParams.get('limit') || '80', 10), 300);
+        // host_user_id is accepted for old clients but ignored: personal
+        // (no-workspace) feeds are always the authenticated caller's own data.
+        const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '80', 10) || 80, 1), 300);
 
-        if (!workspaceId && !hostUserId) {
-            return NextResponse.json({ success: false, message: 'workspace_id or host_user_id required' }, { status: 400 });
-        }
+        await connectDB();
 
-        // Workspace-scoped requests need view permission on activity. Legacy
-        // host_user_id-only calls (no workspace context) bypass this — they
-        // only see their own pre-workspace data.
-        if (workspaceId && hostUserId) {
-            const denied = await requirePermission({
-                workspaceId, userId: hostUserId, resource: 'activity', action: 'view',
-            });
+        let wsScope = null;
+        let canSeeDonations = true;
+        let canSeePrivatePrayers = true;
+        if (workspaceId) {
+            if (!isObjectId(workspaceId)) return badRequest('Invalid workspace_id');
+            const denied = await requireMember(workspaceId, userId, 'activity', 'view');
             if (denied) return denied;
+            wsScope = { workspaceId };
+            canSeeDonations = await hasPermission({ workspaceId, userId, resource: 'donations', action: 'view' });
+            canSeePrivatePrayers = await hasPermission({ workspaceId, userId, resource: 'prayerRequests', action: 'manage' });
         }
-
-        // Per-collection scoping: prefer workspace_id (direct, indexed) and fall
-        // back to host_user_id for legacy rows that pre-date workspace stamping.
-        const wsScope = workspaceId ? { workspaceId } : null;
-        const hostScope = hostUserId ? { user_id: hostUserId } : null;
-        const recHostScope = hostUserId ? { hostUserId } : null;
+        const hostScope = { user_id: userId };
+        const recHostScope = { hostUserId: userId };
 
         // Resolve which rooms count as "ours" so prayer/notes lookups can join by roomId.
         const roomFilter = wsScope || hostScope;
-        const rooms = await roomModel.find(roomFilter || {}, {
+        const rooms = await roomModel.find(roomFilter, {
             room_id: 1,
             user_id: 1,
             description: 1,
@@ -62,6 +63,7 @@ export async function GET(req) {
             isSchedule: 1,
             endedAt: 1,
             lastActivityAt: 1,
+            lastSeenAt: 1,
         }).lean();
         const ourRoomIds = rooms.map((r) => r.room_id);
         const roomById = new Map(rooms.map((r) => [r.room_id, r]));
@@ -71,7 +73,7 @@ export async function GET(req) {
 
         const [recordings, notes, prayers, donations, files] = await Promise.all([
             recordingModel
-                .find(wsScope || recHostScope || {})
+                .find(wsScope || recHostScope)
                 .sort({ startedAt: -1 })
                 .limit(perSource)
                 .lean(),
@@ -81,15 +83,19 @@ export async function GET(req) {
                 .limit(perSource)
                 .lean(),
             prayerRequestModel
-                .find({ roomId: { $in: ourRoomIds } })
+                .find(canSeePrivatePrayers
+                    ? { roomId: { $in: ourRoomIds } }
+                    : { roomId: { $in: ourRoomIds }, visibility: 'public' })
                 .sort({ timestamp: -1 })
                 .limit(perSource)
                 .lean(),
-            donationModel
-                .find(wsScope || {})
-                .sort({ timestamp: -1 })
-                .limit(perSource)
-                .lean(),
+            canSeeDonations
+                ? donationModel
+                    .find(wsScope || { hostUserId: userId }, { receiptToken: 0, email: 0 })
+                    .sort({ timestamp: -1 })
+                    .limit(perSource)
+                    .lean()
+                : Promise.resolve([]),
             // File messages (chat with fileUrl set) act as a "shared a file" event.
             messageModel
                 .find({ roomId: { $in: ourRoomIds }, fileUrl: { $ne: null } })
@@ -105,8 +111,10 @@ export async function GET(req) {
         // already Completed, just Scheduled for later, or simply Started.
         // Precedence: completed > live > scheduled > started.
         const nowMs = Date.now();
-        const LIVE_WINDOW_MS = 5 * 60 * 1000; // heartbeat within 5 min = live
+        const LIVE_WINDOW_MS = 3 * 60 * 1000; // same window as roomLifecycle().isLive
         for (const r of rooms) {
+            // Breakout child rooms ride on their parent meeting — no events of their own.
+            if (BREAKOUT_CHILD_RE.test(r.room_id || '')) continue;
             // Always label sessions as "Meeting" regardless of room mode
             // (worship / business / hybrid) per product decision — the activity
             // feed surfaces them all as a single "Meeting" lifecycle stream.
@@ -132,13 +140,17 @@ export async function GET(req) {
             }
 
             // 2. Live — recent heartbeat and not ended
+            const seenMs = Math.max(
+                r.lastActivityAt ? new Date(r.lastActivityAt).getTime() || 0 : 0,
+                r.lastSeenAt ? new Date(r.lastSeenAt).getTime() || 0 : 0,
+            );
             if (
                 r.lastActivityAt &&
-                nowMs - new Date(r.lastActivityAt).getTime() < LIVE_WINDOW_MS
+                nowMs - seenMs < LIVE_WINDOW_MS
             ) {
                 events.push({
                     type: 'session.live',
-                    ts: new Date(r.lastActivityAt).toISOString(),
+                    ts: new Date(seenMs).toISOString(),
                     actor: null,
                     title: `${sessionType} live now${desc}`,
                     body: 'Currently in progress — click to join',
@@ -266,9 +278,12 @@ export async function GET(req) {
             // URLs pass through unchanged.
             const baseName = (f.fileName || '').replace(/\.[^./\\]+$/, '').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80);
             const flag = baseName ? `fl_attachment:${baseName}` : 'fl_attachment';
-            const downloadLink = /res\.cloudinary\.com/.test(f.fileUrl || '')
+            // Only our own Cloudinary https URLs become external download links;
+            // anything else (other hosts, javascript:, data:) falls back to the
+            // meeting page so the feed can't be used for phishing.
+            const downloadLink = /^https:\/\/res\.cloudinary\.com\//.test(f.fileUrl || '')
                 ? f.fileUrl.replace(/\/(upload|authenticated|private)\/(?!.*\bfl_attachment\b)/, `/$1/${flag}/`)
-                : f.fileUrl;
+                : null;
             events.push({
                 type: 'file.shared',
                 ts: new Date(f.timestamp).toISOString(),
@@ -288,6 +303,6 @@ export async function GET(req) {
         return NextResponse.json({ success: true, events: trimmed, total: events.length }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/activity error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not load activity');
     }
 }

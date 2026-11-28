@@ -8,6 +8,8 @@ import prayerRequestModel from "@/lib/prayerRequestModel";
 import donationModel from "@/lib/donationModel";
 import { mergeWithDefaults } from "@/lib/rolePermissions";
 import { canCreateWorkspace, resolveUserPlan } from "@/lib/planLimits";
+import { requireUser } from "@/lib/auth";
+import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
 
 const VALID_MODES = ['worship', 'business', 'community', 'hybrid'];
 
@@ -37,23 +39,23 @@ async function uniqueSlug(base) {
 }
 
 /**
- * GET /api/v1/workspace?user_id=...
- *   List all workspaces the user belongs to (via WorkspaceMember).
+ * All methods require a signed-in caller (Clerk cookie or Bearer). Any
+ * `user_id` in the query/body is accepted for old clients but ignored.
  *
- * POST { user_id, name, mode?, branding? }
- *   Create a new workspace and auto-add the creator as admin.
+ * GET /api/v1/workspace
+ *   List all workspaces the caller belongs to (via WorkspaceMember).
  *
- * PATCH { id, user_id, name?, mode?, branding? }
+ * POST { name, mode?, branding? }
+ *   Create a new workspace and auto-add the caller as admin.
+ *
+ * PATCH { id, name?, mode?, branding? }
  *   Update workspace (admin only).
  */
 export async function GET(req) {
     try {
+        const { userId, error } = requireUser(req);
+        if (error) return error;
         await connectDB();
-        const { searchParams } = new URL(req.url);
-        const userId = searchParams.get('user_id');
-        if (!userId) {
-            return NextResponse.json({ success: false, message: 'user_id is required' }, { status: 400 });
-        }
         const memberships = await workspaceMemberModel.find({ userId }).lean();
         if (memberships.length === 0) {
             return NextResponse.json({ success: true, workspaces: [] }, { status: 200 });
@@ -94,17 +96,25 @@ export async function GET(req) {
         return NextResponse.json({ success: true, workspaces: decorated }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/workspace error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not load workspaces');
     }
 }
 
 export async function POST(req) {
     try {
-        await connectDB();
-        const { user_id, name, mode = 'worship', branding } = await req.json();
-        if (!user_id || !name?.trim()) {
-            return NextResponse.json({ success: false, message: 'user_id and name are required' }, { status: 400 });
+        const { userId: user_id, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
         }
+        const { name, mode = 'worship', branding } = body || {};
+        if (typeof name !== 'string' || !name.trim()) {
+            return badRequest('name is required');
+        }
+        await connectDB();
 
         // Plan gate: enforce maxWorkspaces. Free/Pro/Business get one; Enterprise = unlimited.
         const guard = await canCreateWorkspace(user_id);
@@ -127,7 +137,7 @@ export async function POST(req) {
             slug,
             mode: safeMode,
             ownerUserId: user_id,
-            branding: branding || undefined,
+            branding: branding && typeof branding === 'object' && !Array.isArray(branding) ? branding : undefined,
         });
 
         await workspaceMemberModel.create({
@@ -149,8 +159,9 @@ export async function POST(req) {
                     { hostUserId: user_id, $or: [{ workspaceId: null }, { workspaceId: { $exists: false } }] },
                     { workspaceId: ws._id }
                 ),
+                // Gifts received in the user's own rooms (NOT gifts the user gave).
                 donationModel.updateMany(
-                    { donorUserId: user_id, $or: [{ workspaceId: null }, { workspaceId: { $exists: false } }] },
+                    { hostUserId: user_id, $or: [{ workspaceId: null }, { workspaceId: { $exists: false } }] },
                     { workspaceId: ws._id }
                 ),
                 // Prayer requests don't carry the host id directly; resolve via the user's rooms.
@@ -175,17 +186,24 @@ export async function POST(req) {
         return NextResponse.json({ success: true, workspace: ws, backfill }, { status: 201 });
     } catch (error) {
         console.error('POST /api/v1/workspace error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not create workspace');
     }
 }
 
 export async function PATCH(req) {
     try {
-        await connectDB();
-        const { id, user_id, name, mode, branding } = await req.json();
-        if (!id || !user_id) {
-            return NextResponse.json({ success: false, message: 'id and user_id required' }, { status: 400 });
+        const { userId: user_id, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
         }
+        const { id, name, mode, branding } = body || {};
+        if (!id) return badRequest('id is required');
+        if (!isObjectId(String(id))) return badRequest('Invalid id');
+        await connectDB();
         // Authorize: user must be admin of the workspace.
         const membership = await workspaceMemberModel.findOne({ workspaceId: id, userId: user_id }).lean();
         if (!membership || membership.role !== 'admin') {
@@ -194,12 +212,12 @@ export async function PATCH(req) {
         const update = {};
         if (typeof name === 'string' && name.trim()) update.name = name.trim().slice(0, 80);
         if (mode && VALID_MODES.includes(mode)) update.mode = mode;
-        if (branding && typeof branding === 'object') update.branding = { ...branding };
+        if (branding && typeof branding === 'object' && !Array.isArray(branding)) update.branding = { ...branding };
 
         const updated = await workspaceModel.findByIdAndUpdate(id, update, { new: true });
         return NextResponse.json({ success: true, workspace: updated }, { status: 200 });
     } catch (error) {
         console.error('PATCH /api/v1/workspace error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not update workspace');
     }
 }

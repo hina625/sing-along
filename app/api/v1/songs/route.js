@@ -4,6 +4,8 @@ import connectDB from "@/lib/connnectDB";
 import songModel from "@/lib/songModel";
 import workspaceModel from "@/lib/workspaceModel";
 import { requirePermission } from "@/lib/permissions";
+import { requireUser, requireMember } from "@/lib/auth";
+import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
 import { resolveUserPlan, canUpload } from "@/lib/planLimits";
 
 cloudinary.v2.config({
@@ -15,26 +17,29 @@ cloudinary.v2.config({
 const MAX_BYTES = 50 * 1024 * 1024; // 50 MB — songs run larger than chat files
 
 /**
- * GET /api/v1/songs?workspace_id=...
+ * GET /api/v1/songs?workspace_id=...   (members with songs:view)
  *   Lists the workspace's song library (newest first).
  *
- * POST  multipart: file=<File>, workspace_id, uploaderUserId, title, artist?
+ * POST  multipart: file=<File>, workspace_id, title, artist?   (uploader = signed-in caller)
  *   Uploads a song to Cloudinary under singalong_songs/<workspaceId>/.
  *   Admin or host of the workspace only.
  *
- * DELETE { id, callerUserId }
+ * DELETE { id }   (caller = signed-in user; needs songs:manage)
  *   Removes a song (admin/host only). Best-effort Cloudinary destroy.
  */
 
 export async function GET(req) {
     try {
-        await connectDB();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
         const { searchParams } = new URL(req.url);
         const workspaceId = searchParams.get('workspace_id');
-        const limit = Math.min(parseInt(searchParams.get('limit') || '200', 10), 500);
-        if (!workspaceId) {
-            return NextResponse.json({ success: false, message: 'workspace_id is required' }, { status: 400 });
-        }
+        const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '200', 10) || 200, 1), 500);
+        if (!workspaceId) return badRequest('workspace_id is required');
+        if (!isObjectId(workspaceId)) return badRequest('Invalid workspace_id');
+        await connectDB();
+        const denied = await requireMember(workspaceId, userId, 'songs', 'view');
+        if (denied) return denied;
         const songs = await songModel
             .find({ workspaceId })
             .sort({ uploadedAt: -1 })
@@ -43,16 +48,19 @@ export async function GET(req) {
         return NextResponse.json({ success: true, songs }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/songs error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not load songs');
     }
 }
 
 export async function POST(req) {
     try {
+        const { userId, error } = requireUser(req);
+        if (error) return error;
         const form = await req.formData();
         const file = form.get('file');
         const workspaceId = form.get('workspace_id');
-        const uploaderUserId = form.get('uploaderUserId');
+        // uploaderUserId form field is accepted for old clients but ignored.
+        const uploaderUserId = userId;
         const title = (form.get('title') || '').toString().trim();
         const artist = (form.get('artist') || '').toString().trim();
         const durationSec = form.get('durationSec') ? Number(form.get('durationSec')) : null;
@@ -60,8 +68,12 @@ export async function POST(req) {
         if (!file || typeof file === 'string') {
             return NextResponse.json({ success: false, message: 'file is required' }, { status: 400 });
         }
-        if (!workspaceId || !uploaderUserId || !title) {
-            return NextResponse.json({ success: false, message: 'workspace_id, uploaderUserId, title required' }, { status: 400 });
+        if (!workspaceId || !title) {
+            return NextResponse.json({ success: false, message: 'workspace_id and title required' }, { status: 400 });
+        }
+        if (!isObjectId(String(workspaceId))) return badRequest('Invalid workspace_id');
+        if (file.type && !/^(audio|video)\//.test(file.type)) {
+            return badRequest('Only audio files can be uploaded to the song library');
         }
         if (file.size > MAX_BYTES) {
             return NextResponse.json({ success: false, message: 'File exceeds 50 MB limit' }, { status: 413 });
@@ -132,21 +144,29 @@ export async function POST(req) {
         return NextResponse.json({ success: true, song: created }, { status: 201 });
     } catch (error) {
         console.error('POST /api/v1/songs error:', error);
-        return NextResponse.json({ success: false, message: error?.message || 'upload failed' }, { status: 500 });
+        return serverError('Upload failed. Please try again.');
     }
 }
 
 export async function DELETE(req) {
     try {
-        await connectDB();
-        const { id, callerUserId } = await req.json();
-        if (!id || !callerUserId) {
-            return NextResponse.json({ success: false, message: 'id and callerUserId required' }, { status: 400 });
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
         }
+        // callerUserId is accepted for old clients but ignored.
+        const { id } = body || {};
+        if (!id) return badRequest('id is required');
+        if (!isObjectId(String(id))) return badRequest('Invalid id');
+        await connectDB();
         const song = await songModel.findById(id).lean();
         if (!song) return NextResponse.json({ success: false, message: 'Song not found' }, { status: 404 });
         const denied = await requirePermission({
-            workspaceId: song.workspaceId, userId: callerUserId, resource: 'songs', action: 'manage',
+            workspaceId: String(song.workspaceId), userId, resource: 'songs', action: 'manage',
         });
         if (denied) return denied;
         // Best-effort Cloudinary destroy — don't fail the API if it errors.
@@ -161,6 +181,6 @@ export async function DELETE(req) {
         return NextResponse.json({ success: true }, { status: 200 });
     } catch (error) {
         console.error('DELETE /api/v1/songs error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not delete song');
     }
 }

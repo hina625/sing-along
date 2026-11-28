@@ -201,7 +201,14 @@ const steps = [
   },
 ]
 
-const products = [
+// `offline: true` hides a card without deleting its content. hgpipeline.com
+// (HTTPS timeout) and hgvibelive.org (DNS fails) were unreachable on
+// 2026-11-23 — flip the flag back once those sites are live again.
+const products: Array<{
+  brandName: string; brandTag: string; heading1: string; heading2: string;
+  description: string; points: string[]; buttonText: string; image: string;
+  bg: string; link: string; offline?: boolean
+}> = [
   {
     brandName: 'singalong',
     brandTag: 'Meetings',
@@ -225,6 +232,7 @@ const products = [
     image: '/images/home/product-2.webp',
     bg: 'linear-gradient(90deg, #2E1468 0%, #3A1C86 55%, #2A1060 100%)',
     link: 'https://hgpipeline.com/',
+    offline: true,
   },
   {
     brandName: 'vibelive',
@@ -237,6 +245,7 @@ const products = [
     image: '/images/home/product-3.webp',
     bg: 'linear-gradient(90deg, #0B4A2B 0%, #0E5A33 55%, #0A3A22 100%)',
     link: 'https://hgvibelive.org/',
+    offline: true,
   },
   {
     brandName: 'cradio',
@@ -266,7 +275,7 @@ const PlayBadge = () => (
   </span>
 )
 
-const page = () => {
+const HomePage = () => {
 
   const [ratingValue, setRatingValue] = useState(0);
   const [open, setOpen] = useState(false)
@@ -323,6 +332,33 @@ const page = () => {
   const handleShare = () => {
     setOpen(false);
     setOpenShare(true)
+  }
+
+  // "Share Now": native share sheet where available, otherwise copy the site
+  // URL to the clipboard and confirm with a toast.
+  const handleShareNow = async () => {
+    const url = process.env.NEXT_PUBLIC_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : '')
+    const shareData = {
+      title: 'SingAlong Connect',
+      text: 'Meet, worship and collaborate together on SingAlong Connect.',
+      url,
+    }
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share(shareData)
+        setOpenShare(false)
+        return
+      }
+    } catch (err: any) {
+      // User dismissed the share sheet — nothing to do.
+      if (err?.name === 'AbortError') return
+    }
+    try {
+      await navigator.clipboard.writeText(url)
+      toast({ title: 'Link copied', description: 'Share it with your friends!' })
+    } catch {
+      toast({ title: 'Copy this link to share', description: url })
+    }
   }
 
   const handleMeetingSearch = (e: React.FormEvent) => {
@@ -554,7 +590,7 @@ const page = () => {
             <span className="hidden h-[2px] w-20 bg-[#E9A21B] sm:block" />
           </div>
           <p className="mx-auto mb-0 mt-4 max-w-3xl text-center text-base leading-relaxed text-[#2B3A55] md:text-lg">
-            Start free. Upgrade as your audience grows. All plans include live meetings, recordings, and real-time collaboration.
+            Start free. Upgrade as your audience grows. All plans include live meetings and real-time collaboration; recording comes with paid plans.
           </p>
 
           <div className="mt-12 grid grid-cols-1 items-stretch gap-6 sm:grid-cols-2 lg:grid-cols-4">
@@ -640,7 +676,7 @@ const page = () => {
           </SectionTitle>
 
           <div className="mx-auto mt-10 flex max-w-[1380px] flex-col gap-5">
-            {products.map((item) => (
+            {products.filter((item) => !item.offline).map((item) => (
               <a
                 key={item.brandName}
                 href={item.link}
@@ -714,7 +750,7 @@ const page = () => {
                 </a>
               </div>
             </div>
-            <img src="/images/home/award.webp" alt="The Commitment to Excellence Awards — Sing Along Connect, Virtual Meeting" className="home-radial-fade mx-auto w-full max-w-[460px]" />
+            <img src="/images/home/award.webp" alt="The Commitment to Excellence Awards — SingAlong Connect, Virtual Meeting" className="home-radial-fade mx-auto w-full max-w-[460px]" />
           </div>
 
           <div className="mt-14 grid grid-cols-2 gap-y-8 md:grid-cols-5">
@@ -783,7 +819,7 @@ const page = () => {
       <MeetingModal
         isOpen={open}
         onClose={() => { router.push('/'); setOpen(false) }}
-        title="Your Opinion matter to us!"
+        title="Your opinion matters to us!"
         className="text-center"
         buttonText="Submit"
         handleClick={() => { router.push('/'); setOpen(false) }}
@@ -822,10 +858,10 @@ const page = () => {
       <MeetingModal
         isOpen={openshare}
         onClose={() => { setOpenShare(false); setOpen(true) }}
-        title="Share Are Platform"
+        title="Share Our Platform"
         className="text-center"
         buttonText="Share Now"
-        handleClick={() => { }}
+        handleClick={handleShareNow}
       >
         <div className='flex items-center gap-4 justify-center'>
           <EmailShareButton
@@ -895,4 +931,4 @@ const CenterLogo = ({ className = '' }: { className?: string }) => (
   </div>
 )
 
-export default page
+export default HomePage

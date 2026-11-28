@@ -3,7 +3,6 @@ import Image from 'next/image';
 
 
 import { BsCalendar2Check } from "react-icons/bs";
-import { BsCalendar2Minus } from "react-icons/bs";
 import { MdOutlineDashboard, MdSettings } from "react-icons/md";
 import { AiOutlineVideoCamera } from "react-icons/ai";
 import { RiVideoChatLine } from "react-icons/ri";
@@ -15,7 +14,7 @@ import { Lock } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 
-import { planslist, sidebarLinks, isSidebarLinkVisible, sidebarLabelFor, getPlan } from '@/constants';
+import { sidebarLinks, isSidebarLinkVisible, sidebarLabelFor, getPlan } from '@/constants';
 import { cn } from '@/lib/utils';
 import { useContext, useMemo } from 'react';
 import { subscriptionContext } from '@/providers/SubscriptionProvider'
@@ -71,7 +70,7 @@ const Sidebar = () => {
             src="/images/home/emblem.png"
             width={72}
             height={68}
-            alt="Sing Along Connect logo"
+            alt="SingAlong Connect logo"
           />
           <p className="m-0 text-lg font-extrabold leading-none tracking-wide max-lg:hidden">
             <span className="bg-gradient-to-b from-[#FF6A1A] to-[#D9280F] bg-clip-text text-transparent">SING ALONG</span>{' '}
@@ -123,8 +122,9 @@ const Sidebar = () => {
         <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3 flex items-center justify-between gap-3">
           <div className="flex flex-col min-w-0">
             <span className="text-[10px] uppercase tracking-wider text-white/45">Plan</span>
-            <h4 className="text-white font-semibold text-sm capitalize truncate">{subscription}</h4>
-            <p className="text-white/55 text-[11px]">${planslist[subscription as keyof typeof planslist]?.price || 0}/month</p>
+            {/* Display name from planslist (DB key 'free' -> "Starter"), same as MobileNav. */}
+            <h4 className="text-white font-semibold text-sm truncate">{viewerPlan.title}</h4>
+            <p className="text-white/55 text-[11px]">{viewerPlan.price ? `$${viewerPlan.price}/month` : 'Free'}</p>
           </div>
           {subscription === 'free' && (
             <Link

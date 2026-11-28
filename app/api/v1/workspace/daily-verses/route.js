@@ -4,33 +4,45 @@ import workspaceModel from "@/lib/workspaceModel";
 import workspaceMemberModel from "@/lib/workspaceMemberModel";
 import workspaceDailyVerseModel from "@/lib/workspaceDailyVerseModel";
 import { canForRole } from "@/lib/rolePermissions";
+import { requireUser } from "@/lib/auth";
+import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
+import { parseReference, verifyReferenceExists } from "@/lib/bibleBooks";
 
 /**
  * Workspace-owned daily verse pool.
  *
- * GET    ?workspace_id=...&user_id=...      → list all verses (members can read)
- * POST   { workspace_id, user_id, reference, note? }
- *                                            → add (admin / owner only)
- * PATCH  { id, workspace_id, user_id, reference?, note?, position? }
- *                                            → edit (admin / owner only)
- * DELETE ?id=...&workspace_id=...&user_id=... → remove (admin / owner only)
+ * Caller = signed-in user (Clerk cookie / Bearer); `user_id` params are
+ * accepted for old clients but ignored.
+ *
+ * GET    ?workspace_id=...                   → list all verses (members can read)
+ * POST   { workspace_id, reference, note? }  → add (dailyVerses:manage / owner)
+ * PATCH  { id, workspace_id, reference?, note?, position? } → edit
+ * DELETE ?id=...&workspace_id=...            → remove
+ *
+ * References must name a real book ("John 3:16", "Psalm 23:1-4", "1 Cor 13")
+ * and, when bible-api.com is reachable, resolve to an existing passage.
  *
  * "Owner" check: user is the workspace.ownerUserId OR has role 'admin'.
  * Members and below get read-only.
  */
 
-const REF_RE = /^[1-3]?\s?[A-Za-z][A-Za-z\s]{1,30}\s\d{1,3}(:\d{1,3}(-\d{1,3})?)?$/;
+const INVALID_REF_MESSAGE = 'Invalid reference. Use formats like "John 3:16" or "Psalm 23:1-4".';
 
-function isValidReference(ref) {
-    if (typeof ref !== 'string') return false;
-    const trimmed = ref.trim();
-    if (trimmed.length < 5 || trimmed.length > 80) return false;
-    return REF_RE.test(trimmed);
+/** Returns the normalized reference string, or null if it is not a real passage. */
+async function validateReference(ref) {
+    const parsed = parseReference(ref);
+    if (!parsed) return null;
+    const exists = await verifyReferenceExists(parsed.normalized);
+    if (exists === false) return null; // upstream says no such passage
+    return parsed.normalized; // true, or null (upstream unreachable → trust local parse)
 }
 
 async function authorize(workspaceId, userId, requireWrite = false) {
     if (!workspaceId || !userId) {
-        return { ok: false, status: 400, message: 'workspace_id and user_id required' };
+        return { ok: false, status: 400, message: 'workspace_id required' };
+    }
+    if (!isObjectId(String(workspaceId))) {
+        return { ok: false, status: 400, message: 'Invalid workspace_id' };
     }
     const ws = await workspaceModel.findById(workspaceId).lean();
     if (!ws) return { ok: false, status: 404, message: 'Workspace not found' };
@@ -49,10 +61,11 @@ async function authorize(workspaceId, userId, requireWrite = false) {
 
 export async function GET(req) {
     try {
+        const { userId, error } = requireUser(req);
+        if (error) return error;
         await connectDB();
         const { searchParams } = new URL(req.url);
         const workspaceId = searchParams.get('workspace_id');
-        const userId = searchParams.get('user_id');
 
         const auth = await authorize(workspaceId, userId, false);
         if (!auth.ok) {
@@ -70,28 +83,30 @@ export async function GET(req) {
         return NextResponse.json({ success: true, verses, canEdit }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/workspace/daily-verses error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not load verses');
     }
 }
 
 export async function POST(req) {
     try {
+        const { userId: user_id, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
+        }
+        const { workspace_id, reference, note } = body || {};
         await connectDB();
-        const { workspace_id, user_id, reference, note } = await req.json();
 
         const auth = await authorize(workspace_id, user_id, true);
         if (!auth.ok) {
             return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
         }
 
-        if (!isValidReference(reference)) {
-            return NextResponse.json({
-                success: false,
-                message: 'Invalid reference. Use formats like "John 3:16" or "Psalm 23:1-4".',
-            }, { status: 400 });
-        }
-
-        const trimmedRef = reference.trim();
+        const trimmedRef = await validateReference(reference);
+        if (!trimmedRef) return badRequest(INVALID_REF_MESSAGE);
 
         // Don't allow exact-duplicate references in the same workspace pool.
         const existing = await workspaceDailyVerseModel.findOne({
@@ -123,18 +138,25 @@ export async function POST(req) {
         return NextResponse.json({ success: true, verse: doc }, { status: 201 });
     } catch (error) {
         console.error('POST /api/v1/workspace/daily-verses error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not add verse');
     }
 }
 
 export async function PATCH(req) {
     try {
-        await connectDB();
-        const { id, workspace_id, user_id, reference, note, position } = await req.json();
-
-        if (!id) {
-            return NextResponse.json({ success: false, message: 'id required' }, { status: 400 });
+        const { userId: user_id, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
         }
+        const { id, workspace_id, reference, note, position } = body || {};
+
+        if (!id) return badRequest('id required');
+        if (!isObjectId(String(id))) return badRequest('Invalid id');
+        await connectDB();
         const auth = await authorize(workspace_id, user_id, true);
         if (!auth.ok) {
             return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
@@ -142,13 +164,9 @@ export async function PATCH(req) {
 
         const update = {};
         if (typeof reference === 'string') {
-            if (!isValidReference(reference)) {
-                return NextResponse.json({
-                    success: false,
-                    message: 'Invalid reference. Use formats like "John 3:16" or "Psalm 23:1-4".',
-                }, { status: 400 });
-            }
-            update.reference = reference.trim();
+            const normalized = await validateReference(reference);
+            if (!normalized) return badRequest(INVALID_REF_MESSAGE);
+            update.reference = normalized;
         }
         if (note !== undefined) {
             update.note = typeof note === 'string' && note.trim() ? note.trim().slice(0, 240) : null;
@@ -168,21 +186,21 @@ export async function PATCH(req) {
         return NextResponse.json({ success: true, verse: updated }, { status: 200 });
     } catch (error) {
         console.error('PATCH /api/v1/workspace/daily-verses error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not update verse');
     }
 }
 
 export async function DELETE(req) {
     try {
-        await connectDB();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
         const { searchParams } = new URL(req.url);
         const id = searchParams.get('id');
         const workspaceId = searchParams.get('workspace_id');
-        const userId = searchParams.get('user_id');
 
-        if (!id) {
-            return NextResponse.json({ success: false, message: 'id required' }, { status: 400 });
-        }
+        if (!id) return badRequest('id required');
+        if (!isObjectId(id)) return badRequest('Invalid id');
+        await connectDB();
         const auth = await authorize(workspaceId, userId, true);
         if (!auth.ok) {
             return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
@@ -198,6 +216,6 @@ export async function DELETE(req) {
         return NextResponse.json({ success: true }, { status: 200 });
     } catch (error) {
         console.error('DELETE /api/v1/workspace/daily-verses error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not delete verse');
     }
 }

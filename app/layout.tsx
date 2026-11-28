@@ -10,11 +10,34 @@ import AiChatWidget from "@/components/AiChatWidget";
 
 const rubik = Rubik({ subsets: ["latin"] });
 
+const SITE_URL = process.env.NEXT_PUBLIC_BASE_URL || "https://hgsingalong.com";
+const SITE_NAME = "SingAlong Connect";
+const SITE_DESCRIPTION =
+  "SingAlong Connect is a professional communication platform for meetings, collaboration, live streaming, and audio broadcasting — built for teams, organizations, creators, and communities.";
+
+// Icons come from app/favicon.ico, app/icon.png and app/apple-icon.png (file
+// conventions), so no `icons` entry here.
 export const metadata: Metadata = {
-  title: "Sing Along",
-  description: "Video calling App",
-  icons: {
-    icon: "/icons/full-logo.png",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: `${SITE_NAME} – Meet, Collaborate, Grow`,
+    template: `%s | ${SITE_NAME}`,
+  },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    title: SITE_NAME,
+    description: SITE_DESCRIPTION,
+    url: "/",
+    images: [{ url: "/images/home/hero-laptop.webp", alt: SITE_NAME }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_NAME,
+    description: SITE_DESCRIPTION,
+    images: ["/images/home/hero-laptop.webp"],
   },
 };
 
@@ -42,18 +65,21 @@ export default function RootLayout({
       </head>
       <body className={`${rubik.className} bg-bg-dark`}>
         <ThemeProvider>
-          <ClerkProvider>
+          <ClerkProvider
+            signInFallbackRedirectUrl="/dashboard"
+            signUpFallbackRedirectUrl="/dashboard"
+            afterSignOutUrl="/sign-in"
+          >
             <Toaster />
             {children}
             <AiChatWidget />
           </ClerkProvider>
         </ThemeProvider>
 
-        <script src="/js/jquery.min.js"></script>
-        <script src="/js/bootstrap.bundle.min.js"></script>
-        <script src="/js/svg-injector.min.js"></script>
-        <script src="/js/feather.min.js"></script>
-        <script src="/js/quick-website.js"></script>
+        {/* The legacy theme scripts (jQuery, Bootstrap, svg-injector, feather,
+            quick-website.js) were removed: nothing renders the data-toggle /
+            data-feather / .navbar-sticky hooks they act on. The theme CSS above
+            is still used for layout. */}
       </body>
     </html>
   );

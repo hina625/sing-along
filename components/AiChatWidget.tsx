@@ -32,7 +32,7 @@ const AiChatWidget = () => {
         {
             role: 'assistant',
             content:
-                "Hi! I'm the Sing Along Assistant. Ask me about features, plans, how to start a meeting, or anything about the platform.",
+                "Hi! I'm the SingAlong Assistant. Ask me about features, plans, how to start a meeting, or anything about the platform.",
         },
     ]);
     const [input, setInput] = useState('');
@@ -134,15 +134,16 @@ const AiChatWidget = () => {
 
     return (
         <>
-            {/* Floating launcher */}
+            {/* HomeFooter reserves extra bottom space on phones so the page end can scroll clear of this. */}
+            {/* Floating launcher — smaller and safe-area aware on mobile */}
             {!isOpen && (
                 <button
                     type="button"
-                    aria-label="Open Sing Along Assistant"
+                    aria-label="Open SingAlong Assistant"
                     onClick={() => setIsOpen(true)}
-                    className="fixed bottom-5 right-5 z-[9998] flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-lg shadow-emerald-900/30 transition hover:scale-105 hover:shadow-emerald-700/40 focus:outline-none focus:ring-2 focus:ring-emerald-300"
+                    className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 z-[9998] flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-lg shadow-emerald-900/30 transition hover:scale-105 hover:shadow-emerald-700/40 focus:outline-none focus:ring-2 focus:ring-emerald-300 sm:bottom-5 sm:right-5 sm:h-14 sm:w-14"
                 >
-                    <Bot className="h-7 w-7" />
+                    <Bot className="h-6 w-6 sm:h-7 sm:w-7" />
                     <span className="absolute -top-1 -right-1 flex h-3 w-3">
                         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
                         <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500"></span>
@@ -154,7 +155,7 @@ const AiChatWidget = () => {
             {isOpen && (
                 <div
                     role="dialog"
-                    aria-label="Sing Along Assistant"
+                    aria-label="SingAlong Assistant"
                     className="fixed bottom-5 right-5 z-[9999] flex h-[32rem] max-h-[calc(100dvh-2.5rem)] w-[22rem] max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#101418] text-white shadow-2xl"
                 >
                     <div className="flex items-center justify-between bg-gradient-to-r from-emerald-600 to-emerald-800 px-4 py-3">
@@ -163,7 +164,7 @@ const AiChatWidget = () => {
                                 <Bot className="h-5 w-5" />
                             </div>
                             <div>
-                                <p className="text-sm font-semibold leading-tight">Sing Along Assistant</p>
+                                <p className="text-sm font-semibold leading-tight">SingAlong Assistant</p>
                                 <p className="text-[11px] opacity-80">Ask me anything about the platform</p>
                             </div>
                         </div>

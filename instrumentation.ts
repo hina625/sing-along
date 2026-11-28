@@ -12,43 +12,14 @@
  * timer simply won't run — fall back to hitting /api/v1/meeting/idle-sweep from
  * an external scheduler instead.
  */
-const IDLE_SWEEP_INTERVAL_MS = 60_000;
-
 export async function register() {
-  if (process.env.NEXT_RUNTIME !== 'nodejs') return;
-
-  // Allow opting out (e.g. when an external scheduler owns the sweep).
-  if (process.env.DISABLE_IN_PROCESS_CRON === '1') {
-    console.log('[idle-sweep] in-process scheduler disabled via DISABLE_IN_PROCESS_CRON');
-    return;
+  // Keep the import INSIDE this `if`: Next compiles this file for the edge
+  // runtime too, with NEXT_RUNTIME inlined as 'edge', so the branch (and the
+  // Node-only module graph behind it: mongoose, livekit-server-sdk, crypto)
+  // is dead-code-eliminated from the edge bundle. An early `return` instead of
+  // a wrapping `if` does not get eliminated and breaks the build on 14.2.
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const { startIdleSweep } = await import('./instrumentation-node');
+    startIdleSweep();
   }
-
-  // Survive dev HMR / accidental double-register.
-  const g = globalThis as unknown as { __idleSweepStarted?: boolean };
-  if (g.__idleSweepStarted) return;
-  g.__idleSweepStarted = true;
-
-  // Import lazily so the edge bundle never pulls in the server SDK / mongoose.
-  const { runIdleSweep } = await import('@/lib/idleSweep');
-
-  const tick = async () => {
-    try {
-      const result = await runIdleSweep();
-      // Log whenever there's at least one tracked room, so it's clear whether
-      // the sweep is seeing your meetings. Silent only when nothing is live.
-      if (result.scanned || result.warned || result.ended || result.reaped) {
-        console.log('[idle-sweep]', result);
-      }
-    } catch (e) {
-      console.error('[idle-sweep] failed:', (e as Error)?.message);
-    }
-  };
-
-  // Don't run at the very instant of boot — let DB/env settle, then every minute.
-  setTimeout(() => {
-    tick();
-    setInterval(tick, IDLE_SWEEP_INTERVAL_MS);
-  }, 15_000);
-
-  console.log('[idle-sweep] in-process scheduler started (every 60s)');
 }

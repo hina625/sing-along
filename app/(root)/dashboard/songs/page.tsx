@@ -3,7 +3,8 @@
 import { useUser } from '@clerk/nextjs';
 import axios from 'axios';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { FileMusic, Upload, Trash2, Play, Pause, Search, RefreshCw, Music } from 'lucide-react';
+import Link from 'next/link';
+import { FileMusic, Upload, Trash2, Play, Pause, Search, RefreshCw, Music, Lock } from 'lucide-react';
 import Loader from '@/components/Loader';
 import PermissionGate from '@/components/PermissionGate';
 import { useToast } from '@/components/ui/use-toast';
@@ -36,6 +37,9 @@ const SongsPage = () => {
   const { user, isLoaded } = useUser();
   const { activeWorkspace, can } = useContext(WorkspaceContext);
   const canManage = can('songs', 'manage');
+  // The Media Library is billed to the workspace owner's plan (Pro+). On Free
+  // the server rejects uploads with 402, so show an upgrade prompt instead.
+  const planAllowsLibrary = activeWorkspace?.ownerPlan ? !!activeWorkspace.ownerPlan.mediaLibrary : true;
   const { toast } = useToast();
 
   const [songs, setSongs] = useState<Song[]>([]);
@@ -92,7 +96,6 @@ const SongsPage = () => {
       const fd = new FormData();
       fd.append('file', pendingFile);
       fd.append('workspace_id', activeWorkspace._id);
-      fd.append('uploaderUserId', user.id);
       fd.append('title', pendingTitle.trim());
       fd.append('artist', pendingArtist.trim());
       const res = await axios.post('/api/v1/songs', fd);
@@ -119,7 +122,7 @@ const SongsPage = () => {
     setBusyId(song._id);
     try {
       const res = await axios.delete('/api/v1/songs', {
-        data: { id: song._id, callerUserId: user.id },
+        data: { id: song._id },
       });
       if (!res.data?.success) throw new Error(res.data?.message || 'Delete failed');
       setSongs((cur) => cur.filter((s) => s._id !== song._id));
@@ -178,8 +181,24 @@ const SongsPage = () => {
         </button>
       </div>
 
+      {/* === Upgrade prompt (Free plan) === */}
+      {canManage && !planAllowsLibrary && (
+        <div className="card-premium p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <Lock size={20} className="text-deep-gold shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-deep-gold font-semibold">Upgrade to upload media</h3>
+              <p className="text-white/70 text-sm mt-1">
+                The Media Library is available on Professional and above. This workspace is on the {activeWorkspace?.ownerPlan?.title || 'Starter'} plan.
+              </p>
+            </div>
+          </div>
+          <Link href="/plans" className="songs-upload-go text-center shrink-0">View plans</Link>
+        </div>
+      )}
+
       {/* === Upload card === */}
-      {canManage && (
+      {canManage && planAllowsLibrary && (
       <div className="card-premium p-5 flex flex-col gap-3">
         <h3 className="text-deep-gold font-semibold">Add a file</h3>
         {!pendingFile ? (
@@ -266,7 +285,7 @@ const SongsPage = () => {
         <div className="card-premium p-10 text-center text-white/60">
           <Music size={40} className="mx-auto mb-4 text-deep-gold/60" />
           <p className="text-lg">{songs.length === 0 ? 'Your media library is empty.' : 'Nothing matches your search.'}</p>
-          {songs.length === 0 && <p className="text-sm mt-2">Upload your first audio file above to get started.</p>}
+          {songs.length === 0 && planAllowsLibrary && canManage && <p className="text-sm mt-2">Upload your first audio file above to get started.</p>}
         </div>
       ) : (
         <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">

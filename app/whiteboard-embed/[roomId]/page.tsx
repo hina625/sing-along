@@ -62,9 +62,10 @@ function postToHost(msg: Record<string, unknown>) {
         rn.postMessage(payload);
         return;
     }
-    // iframe fallback.
+    // iframe fallback — only a same-origin parent (the in-app meeting page)
+    // may receive the scene; never broadcast it to an arbitrary embedder.
     if (window.parent && window.parent !== window) {
-        window.parent.postMessage(payload, '*');
+        window.parent.postMessage(payload, window.location.origin);
     }
 }
 
@@ -103,6 +104,11 @@ export default function WhiteboardEmbed() {
     // as an object (iframe uses MessageEvent.data of any type) — normalize both.
     useEffect(() => {
         const handle = (ev: MessageEvent) => {
+            // Real postMessage events always carry the sender's origin; accept
+            // only our own. The RN WebView bridge dispatches a synthetic
+            // MessageEvent from injected script (origin === ''), which can only
+            // originate inside this document, so that's allowed too.
+            if (ev.origin && ev.origin !== window.location.origin) return;
             let raw: any = ev.data;
             if (typeof raw === 'string') {
                 try { raw = JSON.parse(raw); } catch { return; }

@@ -3,7 +3,7 @@ import React from 'react'
 import { Gold, Swoosh } from '@/components/home/HomeShared'
 import { PageHero, SitePage, containerCls, sectionCls } from '@/components/home/SitePage'
 
-const page = () => {
+const TermsPage = () => {
     return (
         <SitePage>
             <PageHero eyebrow="Legal" title={<>Terms of <Gold>Use</Gold></>} sub="These Terms of Use govern your access to and use of the SingAlong Connect website, applications, software, products, and services. Please read them carefully before using the Services." />
@@ -603,4 +603,4 @@ const page = () => {
     )
 }
 
-export default page
+export default TermsPage

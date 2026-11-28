@@ -17,7 +17,7 @@ import {
   useChat,
   useConnectionState,
 } from '@livekit/components-react';
-import { Track, Participant, Room, RoomEvent, ParticipantEvent, LocalVideoTrack, LocalAudioTrack, AudioPresets } from 'livekit-client';
+import { Track, Participant, Room, RoomEvent, ParticipantEvent, LocalVideoTrack, LocalAudioTrack, AudioPresets, DisconnectReason } from 'livekit-client';
 import { BackgroundProcessor, supportsBackgroundProcessors } from '@livekit/track-processors';
 import '@livekit/components-styles';
 import { useRouter } from 'next/navigation';
@@ -53,9 +53,35 @@ import {
 } from './ui/dialog';
 
 const HAND_RAISED_ATTR = 'lk_hand_raised';
-// Published by every client on join so other participants (esp. the host
-// running breakout controls) can map a LiveKit identity → app userId.
-const LK_USER_ID_ATTR = 'lk_user_id';
+
+// LiveKit identities are assigned by the token route (never by the client):
+//   host:<clerkUserId> | user:<clerkUserId> | guest:<uuid>
+// The human-readable name lives in `participant.name`.
+const displayNameOf = (p?: { name?: string; identity?: string } | null) =>
+  (p?.name && p.name.trim()) || (p?.identity?.startsWith('guest:') ? 'Guest' : p?.identity) || 'Guest';
+// The `host:` prefix is inside the server-signed token, so it can't be spoofed.
+const isHostIdentity = (identity?: string) => !!identity && identity.startsWith('host:');
+// Clerk user id for signed-in participants (used for breakout assignments).
+const userIdFromIdentity = (identity?: string) => {
+  const m = /^(?:host|user):(.+)$/.exec(identity || '');
+  return m ? m[1] : null;
+};
+// Proof of participation for in-meeting APIs (chat, notes, uploads, prayer,
+// breakout polling, room-role, co-host actions). The server verifies the
+// LiveKit token we connected with (`X-LiveKit-Token`) and/or our admitted
+// waiting-room key (`X-Admit-Key`). Set by <LiveKitMeeting> once the token
+// arrives; one meeting is mounted at a time.
+// `endingForAll` is set while this client runs "End for everyone", so the
+// resulting ROOM_DELETED disconnect isn't shown to the host as "meeting ended".
+const meetingAuth: { token: string | null; admitKey: string | null; endingForAll: boolean } = { token: null, admitKey: null, endingForAll: false };
+const meetingFetch = (input: string, init: RequestInit = {}) => {
+  const headers = new Headers(init.headers || {});
+  if (meetingAuth.token) headers.set('X-LiveKit-Token', meetingAuth.token);
+  if (meetingAuth.admitKey) headers.set('X-Admit-Key', meetingAuth.admitKey);
+  return fetch(input, { ...init, headers });
+};
+// Only render links/images for plain http(s) URLs — never javascript:/data: etc.
+const safeHttpUrl = (url?: string | null) => (url && /^https?:\/\//i.test(url) ? url : undefined);
 
 /**
  * MediaPipe asset paths for the LiveKit BackgroundProcessor.
@@ -100,16 +126,17 @@ function formatRoomId(room: string) {
 
 interface LiveKitMeetingProps {
   room: string;
+  /** Display name shown to others. The LiveKit identity itself is server-assigned. */
   identity: string;
   /**
-   * Stable user ID (e.g. Clerk user.id). Used for role resolution against the
-   * room creator. Falls back to `identity` if not provided.
+   * Signed-in Clerk user.id, if any. Only used for client-side gating; the
+   * server derives identity and host role from the Clerk session.
    */
   userId?: string;
   /**
    * Waiting-room admission key returned by /api/v1/waiting-room. Required for
    * non-host participants — the token route refuses to issue a JWT without it.
-   * Hosts (userId === room creator) bypass and don't need a key.
+   * Signed-in hosts bypass and don't need a key.
    */
   admitKey?: string;
   onDisconnected?: () => void;
@@ -137,11 +164,11 @@ const Clock = () => {
  * Custom Avatar with solid background colors
  */
 const InitialAvatar = ({ participant }: { participant: Participant }) => {
-  const identity = participant.identity || 'User';
-  const initial = identity.charAt(0).toUpperCase();
-  
+  const label = displayNameOf(participant);
+  const initial = label.charAt(0).toUpperCase();
+
   const colors = ['#1a73e8', '#ea4335', '#f9ab00', '#34a853', '#9334e6', '#12b5cb'];
-  const colorIndex = identity.length % colors.length;
+  const colorIndex = label.length % colors.length;
   const bgColor = colors[colorIndex];
 
   return (
@@ -161,8 +188,6 @@ const CustomTile = ({ trackRef, isThumb = false }: { trackRef: TrackReferenceOrP
   const participant = trackRef.participant;
   const [, bumpAttrs] = useReducer((n: number) => n + 1, 0);
 
-  if (!participant) return null;
-
   useEffect(() => {
     if (!participant) return;
     const onAttr = () => bumpAttrs();
@@ -171,6 +196,8 @@ const CustomTile = ({ trackRef, isThumb = false }: { trackRef: TrackReferenceOrP
       participant.off(ParticipantEvent.AttributesChanged, onAttr);
     };
   }, [participant, bumpAttrs]);
+
+  if (!participant) return null;
 
   // Detect if this is the local user's screen share
   const isLocalScreenShare = participant?.isLocal && trackRef.source === Track.Source.ScreenShare;
@@ -198,7 +225,7 @@ const CustomTile = ({ trackRef, isThumb = false }: { trackRef: TrackReferenceOrP
           {participant && isHandRaised(participant) && (
             <Hand size={14} className="meet-hand-on-tile shrink-0" aria-hidden />
           )}
-          <span className="truncate">{participant?.identity}</span>
+          <span className="truncate">{displayNameOf(participant)}</span>
         </div>
       )}
 
@@ -238,17 +265,18 @@ const FAITH_REACTIONS: { emoji: string; label: string }[] = [
 
 const ReactionTray = ({ onSelect }: { onSelect: (emoji: string) => void }) => {
   return (
-    <div className="reaction-tray">
+    <div className="reaction-tray" role="toolbar" aria-label="Send a reaction">
       {FAITH_REACTIONS.map(({ emoji, label }) => (
-        <div
+        <button
           key={emoji}
+          type="button"
           className="reaction-emoji"
           title={label}
-          aria-label={label}
+          aria-label={`React with ${label}`}
           onClick={() => onSelect(emoji)}
         >
-          {emoji}
-        </div>
+          <span aria-hidden>{emoji}</span>
+        </button>
       ))}
     </div>
   );
@@ -341,7 +369,7 @@ const PrayerRequestModal = ({
     if (!text.trim()) return;
     setSubmitting(true);
     try {
-      const resp = await fetch('/api/v1/prayer-request', {
+      const resp = await meetingFetch('/api/v1/prayer-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -426,17 +454,32 @@ const PrayerRequestModal = ({
 /**
  * Give Offering Modal — quick in-session donation entry point.
  */
-const GiveOfferingModal = ({ onClose }: { onClose: () => void }) => {
+const GiveOfferingModal = ({ onClose, roomId }: { onClose: () => void; roomId: string }) => {
   const presets = [10, 25, 50, 100];
   const [amount, setAmount] = useState<number>(25);
+  // Esc closes the modal.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   const openDonate = () => {
     if (typeof window !== 'undefined') {
-      window.open(`/donate?amount=${amount}`, '_blank', 'noopener');
+      const safeAmount = Math.max(1, Math.round(Number(amount) || 0));
+      window.open(`/donate?amount=${encodeURIComponent(String(safeAmount))}&room=${encodeURIComponent(roomId)}`, '_blank', 'noopener');
     }
+    // The donate page opened in a new tab — get the modal out of the way.
+    onClose();
   };
   return (
     <div className="worship-modal-backdrop" onClick={onClose}>
-      <div className="worship-modal worship-modal-give" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="worship-modal worship-modal-give"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Give Offering"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="worship-modal-head">
           <span>💛 Give Offering</span>
           <button type="button" onClick={onClose} aria-label="Close"><X size={18} /></button>
@@ -468,7 +511,17 @@ const GiveOfferingModal = ({ onClose }: { onClose: () => void }) => {
         <button type="button" className="worship-modal-cta give-cta" onClick={openDonate}>
           Sow a Seed →
         </button>
-        <p className="give-secure">Secure giving via Authorize.net & Stripe</p>
+        <div className="mt-3 flex flex-col items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-2 text-center sm:flex-row sm:gap-2">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/images/an.svg"
+            alt="Authorize.Net — Secure Payment Processor"
+            className="h-5 w-auto shrink-0"
+          />
+          <span className="text-xs text-[#5B6880]">
+            Secured by <span className="font-bold text-[#E2900C]">Authorize.Net</span>
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -528,6 +581,7 @@ const MeetCaptionsStrip = ({
   onClose: () => void;
 }) => {
   const transcriptions = useTranscriptions();
+  const lkRoom = useRoomContext();
   const [browserCaption, setBrowserCaption] = useState('');
   const [speechUnsupported, setSpeechUnsupported] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -590,7 +644,13 @@ const MeetCaptionsStrip = ({
   if (!enabled) return null;
 
   const lkLines = transcriptions
-    .map((t) => `${t.participantInfo?.identity ?? '?'}: ${t.text}`)
+    .map((t) => {
+      const id = t.participantInfo?.identity;
+      const p = id
+        ? (lkRoom.localParticipant.identity === id ? lkRoom.localParticipant : lkRoom.remoteParticipants.get(id))
+        : undefined;
+      return `${id ? displayNameOf(p || { identity: id }) : '?'}: ${t.text}`;
+    })
     .filter((line) => line.length > 2);
 
   return (
@@ -654,7 +714,7 @@ const CustomChat = ({ roomId }: { roomId: string }) => {
   useEffect(() => {
     const fetchHistory = async () => {
       try {
-        const response = await fetch(`/api/v1/chat?roomId=${roomId}`);
+        const response = await meetingFetch(`/api/v1/chat?roomId=${encodeURIComponent(roomId)}`);
         const data = await response.json();
         if (data.success) {
           setDbMessages(data.messages);
@@ -691,7 +751,7 @@ const CustomChat = ({ roomId }: { roomId: string }) => {
         combined.push({
           _id: msg.timestamp.toString(),
           senderId: msg.from?.identity,
-          senderName: msg.from?.identity === localParticipant.identity ? 'You' : (msg.from?.identity || 'Unknown'),
+          senderName: msg.from?.identity === localParticipant.identity ? 'You' : displayNameOf(msg.from),
           content: msg.message,
           timestamp: msg.timestamp
         });
@@ -712,13 +772,12 @@ const CustomChat = ({ roomId }: { roomId: string }) => {
         await send(currentMessage);
 
         // 2. Save to DB for persistence
-        await fetch('/api/v1/chat', {
+        await meetingFetch('/api/v1/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          // Sender identity/name come from the verified LiveKit token server-side.
           body: JSON.stringify({
             roomId,
-            senderId: localParticipant.identity,
-            senderName: localParticipant.identity || 'Unknown',
             content: currentMessage
           })
         });
@@ -744,26 +803,27 @@ const CustomChat = ({ roomId }: { roomId: string }) => {
       const fd = new FormData();
       fd.append('file', file);
       fd.append('roomId', roomId);
-      const uploadRes = await fetch('/api/v1/files/upload', { method: 'POST', body: fd });
+      const uploadRes = await meetingFetch('/api/v1/files/upload', { method: 'POST', body: fd });
       const uploadData = await uploadRes.json();
       if (!uploadData?.success) throw new Error(uploadData?.message || 'Upload failed');
 
       // 2) Persist as a chat message with file metadata.
-      const persistRes = await fetch('/api/v1/chat', {
+      const persistRes = await meetingFetch('/api/v1/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           roomId,
-          senderId: localParticipant.identity,
-          senderName: localParticipant.identity || 'Unknown',
           content: '',
           fileUrl: uploadData.file.url,
           fileName: uploadData.file.fileName,
           fileType: uploadData.file.fileType,
           fileSize: uploadData.file.bytes,
+          // Signed by the upload route so the server can trust the byte count.
+          fileReceipt: uploadData.file.receipt,
         }),
       });
       const persistData = await persistRes.json();
+      if (!persistData?.success) throw new Error(persistData?.message || 'Could not share the file');
 
       // 3) Local optimistic insert so the sender sees the file card immediately.
       if (persistData?.success && persistData.message) {
@@ -801,7 +861,9 @@ const CustomChat = ({ roomId }: { roomId: string }) => {
             const isLocal = msg.senderId === localParticipant.identity;
             const senderName = isLocal ? 'You' : msg.senderName;
             const timestamp = new Date(msg.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-            const hasFile = !!msg.fileUrl;
+            // Never render a non-http(s) URL as a link or image (javascript:, data:, ...).
+            const fileHref = safeHttpUrl(msg.fileUrl);
+            const hasFile = !!fileHref;
             const isImage = hasFile && (msg.fileType || '').startsWith('image/');
 
             return (
@@ -821,12 +883,13 @@ const CustomChat = ({ roomId }: { roomId: string }) => {
                 {/* File attachment */}
                 {hasFile && (
                   isImage ? (
-                    <a href={msg.fileUrl} target="_blank" rel="noopener" className="chat-file-image-link mt-1">
-                      <img src={msg.fileUrl} alt={msg.fileName || 'image'} className="chat-file-image" />
+                    <a href={fileHref} target="_blank" rel="noopener noreferrer" className="chat-file-image-link mt-1">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={fileHref} alt={msg.fileName || 'image'} className="chat-file-image" />
                       <span className="chat-file-image-cap">{msg.fileName}</span>
                     </a>
                   ) : (
-                    <a href={cloudinaryDownloadUrl(msg.fileUrl, msg.fileName)} target="_blank" rel="noopener" className="chat-file-card mt-1">
+                    <a href={safeHttpUrl(cloudinaryDownloadUrl(fileHref, msg.fileName))} target="_blank" rel="noopener noreferrer" className="chat-file-card mt-1">
                       <span className="chat-file-icon" aria-hidden>📎</span>
                       <span className="chat-file-meta">
                         <span className="chat-file-name">{msg.fileName || 'file'}</span>
@@ -865,8 +928,8 @@ const CustomChat = ({ roomId }: { roomId: string }) => {
           type="file"
           className="hidden"
           onChange={onFilePicked}
-          // Permissive accept: images, video, audio, pdf, docs, archives.
-          accept="image/*,video/*,audio/*,application/pdf,application/zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv"
+          // Mirrors the server allow-list: images, audio, pdf, office docs, text.
+          accept="image/png,image/jpeg,image/gif,image/webp,image/heic,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv"
         />
         <div className="flex-1 relative">
           <input
@@ -1783,12 +1846,16 @@ const NotesPanel = ({
   authorUserId,
   authorName,
   isHost,
+  canPin,
   notesBumpKey,
 }: {
   roomId: string;
   authorUserId?: string;
   authorName: string;
+  /** Room host — may delete anyone's note (server: isRoomHost). */
   isHost: boolean;
+  /** Host or co-host — may pin (server: isRoomHostOrCohost). */
+  canPin: boolean;
   notesBumpKey: number; // increments when a note:new ping arrives → triggers refetch
 }) => {
   const { toast } = useToast();
@@ -1801,7 +1868,7 @@ const NotesPanel = ({
 
   const fetchNotes = useCallback(async () => {
     try {
-      const res = await fetch(`/api/v1/notes?roomId=${encodeURIComponent(roomId)}`);
+      const res = await meetingFetch(`/api/v1/notes?roomId=${encodeURIComponent(roomId)}`);
       const data = await res.json();
       if (data?.success) setNotes(data.notes || []);
     } catch (e) {
@@ -1825,7 +1892,7 @@ const NotesPanel = ({
     setSubmitting(true);
     setComposer('');
     try {
-      const res = await fetch('/api/v1/notes', {
+      const res = await meetingFetch('/api/v1/notes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomId, authorUserId, authorName, content }),
@@ -1846,10 +1913,10 @@ const NotesPanel = ({
   };
 
   const togglePin = async (note: MeetingNote) => {
-    if (!isHost || !authorUserId) return;
+    if (!canPin) return;
     setBusyId(note._id);
     try {
-      const res = await fetch('/api/v1/notes', {
+      const res = await meetingFetch('/api/v1/notes', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: note._id, callerUserId: authorUserId, pinned: !note.pinned }),
@@ -1873,7 +1940,7 @@ const NotesPanel = ({
     if (typeof window !== 'undefined' && !window.confirm('Delete this note?')) return;
     setBusyId(note._id);
     try {
-      const res = await fetch('/api/v1/notes', {
+      const res = await meetingFetch('/api/v1/notes', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: note._id, callerUserId: authorUserId }),
@@ -1912,7 +1979,7 @@ const NotesPanel = ({
                 </div>
                 <div className="meet-note-body">{n.content}</div>
                 <div className="meet-note-actions">
-                  {isHost && (
+                  {canPin && (
                     <button type="button" disabled={busyId === n._id} onClick={() => togglePin(n)} className="meet-note-action">
                       {n.pinned ? 'Unpin' : 'Pin'}
                     </button>
@@ -1956,6 +2023,7 @@ const SidebarPanel = ({
   participants,
   room,
   isHost,
+  canCohost,
   callerUserId,
   authorName,
   notesBumpKey,
@@ -1979,7 +2047,10 @@ const SidebarPanel = ({
   onClose: () => void;
   participants: Participant[];
   room: string;
+  /** Room host (creator / workspace manager) — creator-only controls. */
   isHost: boolean;
+  /** Host OR promoted co-host — moderation, admitting, pinning notes. */
+  canCohost: boolean;
   callerUserId?: string;
   authorName?: string;
   notesBumpKey: number;
@@ -2002,6 +2073,8 @@ const SidebarPanel = ({
   const { toast } = useToast();
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // Styled "Remove from call" confirmation (replaces window.confirm).
+  const [removeTarget, setRemoveTarget] = useState<{ identity: string; name: string } | null>(null);
   const meetingUrl = typeof window !== 'undefined' ? window.location.href : '';
 
   // Draft for the passcode input — seeded from the host-visible current value
@@ -2013,10 +2086,6 @@ const SidebarPanel = ({
     action: 'mute' | 'mute-mic' | 'unmute-mic' | 'mute-camera' | 'unmute-camera' | 'remove' | 'promote' | 'demote',
     targetIdentity: string,
   ) => {
-    if (!callerUserId) {
-      toast({ title: 'Sign in required for moderation', variant: 'destructive' });
-      return;
-    }
     if (action === 'unmute-mic' || action === 'unmute-camera') {
       toast({
         title: action === 'unmute-mic'
@@ -2029,7 +2098,7 @@ const SidebarPanel = ({
     const key = `${action}:${targetIdentity}`;
     setBusyAction(key);
     try {
-      const res = await fetch('/api/livekit/moderate', {
+      const res = await meetingFetch('/api/livekit/moderate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, room, targetIdentity, callerUserId }),
@@ -2042,13 +2111,14 @@ const SidebarPanel = ({
         'unmute-mic': '🎙️ Unmuted mic',
         'mute-camera': '📷 Stopped video',
         'unmute-camera': '📹 Started video',
-        remove: 'Removed from worship',
+        remove: 'Removed from the meeting',
         promote: '✨ Promoted to co-host',
         demote: 'Demoted to member',
       };
+      const target = participants.find((pp) => pp.identity === targetIdentity);
       toast({
         title: labels[action] || 'Done',
-        description: targetIdentity,
+        description: target ? displayNameOf(target) : undefined,
         className: 'bg-white/10 border-none text-white',
       });
     } catch (e: any) {
@@ -2110,15 +2180,19 @@ const SidebarPanel = ({
             </p>
             {participants.map((p) => {
               const cohost = isCohost(p);
-              const showActions = isHost && !p.isLocal;
+              // Host: everyone but themselves. Co-host: plain participants only
+              // (the server refuses co-host actions on the host / co-hosts).
+              const showActions = canCohost && !p.isLocal
+                && (isHost || (!isHostIdentity(p.identity) && !cohost));
               return (
                 <div key={p.sid} className="meet-people-row">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="meet-people-avatar">
-                      {p.identity?.charAt(0).toUpperCase()}
+                      {displayNameOf(p).charAt(0).toUpperCase()}
                     </div>
                     <span className="meet-people-name truncate">
-                      {p.identity}
+                      {displayNameOf(p)}
+                      {isHostIdentity(p.identity) && !p.isLocal && <span className="meet-people-you"> (Host)</span>}
                       {p.isLocal && <span className="meet-people-you"> (You)</span>}
                       {cohost && <span className="meet-people-cohost-badge" title="Co-host">Co-host</span>}
                     </span>
@@ -2173,7 +2247,7 @@ const SidebarPanel = ({
                               <Video size={16} className="shrink-0" /> Start video
                             </DropdownMenuItem>
                           )}
-                          {cohost ? (
+                          {isHost && (cohost ? (
                             <DropdownMenuItem
                               className="meet-dropdown-item"
                               disabled={busyAction === `demote:${p.identity}`}
@@ -2189,16 +2263,12 @@ const SidebarPanel = ({
                             >
                               <Shield size={16} className="shrink-0" /> Promote to co-host
                             </DropdownMenuItem>
-                          )}
+                          ))}
                           <DropdownMenuSeparator className="bg-white/10" />
                           <DropdownMenuItem
                             className="meet-dropdown-item meet-dropdown-item-danger"
                             disabled={busyAction === `remove:${p.identity}`}
-                            onClick={() => {
-                              if (typeof window !== 'undefined' &&
-                                  !window.confirm(`Remove ${p.identity} from this worship?`)) return;
-                              moderate('remove', p.identity);
-                            }}
+                            onClick={() => setRemoveTarget({ identity: p.identity, name: displayNameOf(p) })}
                           >
                             <X size={16} className="shrink-0" /> Remove from call
                           </DropdownMenuItem>
@@ -2245,13 +2315,14 @@ const SidebarPanel = ({
             authorUserId={callerUserId}
             authorName={authorName || 'Anonymous'}
             isHost={isHost}
+            canPin={canCohost}
             notesBumpKey={notesBumpKey}
           />
         )}
 
         {type === 'bible' && (
           <BiblePanel
-            isHost={isHost}
+            isHost={canCohost}
             initialPassage={sharedBible}
             onShare={onShareBible}
             onClearShared={onClearSharedBible}
@@ -2260,6 +2331,9 @@ const SidebarPanel = ({
 
         {type === 'waiting' && (
           <div className="flex flex-col gap-2">
+            {/* Waiting-room policy and passcode stay creator/host-only; co-hosts
+                only admit / deny. */}
+            {isHost && (<>
             <label
               className="flex items-start justify-between gap-3 rounded-lg border border-white/10 bg-white/5 p-3 mb-2"
             >
@@ -2340,6 +2414,7 @@ const SidebarPanel = ({
                 </button>
               </div>
             </div>
+            </>)}
 
             <p className="meet-people-hint text-sm text-[#9aa0a6] mb-3">
               Waiting to join ({waitingEntries.length})
@@ -2387,6 +2462,37 @@ const SidebarPanel = ({
           </div>
         )}
       </div>
+
+      <Dialog open={!!removeTarget} onOpenChange={(o) => { if (!o) setRemoveTarget(null); }}>
+        <DialogContent className="meet-leave-dialog">
+          <DialogHeader>
+            <DialogTitle>Remove {removeTarget?.name || 'this participant'}?</DialogTitle>
+            <DialogDescription>
+              They will be removed from the call and must ask to join again.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button
+              type="button"
+              className="meet-leave-dialog-cancel"
+              onClick={() => setRemoveTarget(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="meet-leave-dialog-confirm"
+              onClick={() => {
+                const t = removeTarget;
+                setRemoveTarget(null);
+                if (t) moderate('remove', t.identity);
+              }}
+            >
+              Remove from call
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 };
@@ -2401,6 +2507,7 @@ const GoogleMeetBottomBar = ({
   onCaptionsChange,
   lyricsActive,
   onToggleLyricsComposer,
+  onCloseLyricsComposer,
   onStopLyrics,
   sendReaction,
   onOpenPrayer,
@@ -2423,6 +2530,7 @@ const GoogleMeetBottomBar = ({
   onToggleMusicPlayer,
   onEndForAll,
   waitingCount,
+  canRecord = false,
 }: {
   room: string,
   onLeave: () => void,
@@ -2433,6 +2541,7 @@ const GoogleMeetBottomBar = ({
   onCaptionsChange?: (next: boolean) => void,
   lyricsActive: boolean,
   onToggleLyricsComposer: () => void,
+  onCloseLyricsComposer?: () => void,
   onStopLyrics: () => void,
   sendReaction: (emoji: string) => Promise<void>,
   onOpenPrayer: () => void,
@@ -2455,14 +2564,46 @@ const GoogleMeetBottomBar = ({
   onToggleMusicPlayer: () => void,
   onEndForAll: () => void,
   waitingCount: number,
+  /** Host's plan includes recording and storage is configured (from room-role). */
+  canRecord?: boolean,
 }) => {
   const { localParticipant } = useLocalParticipant();
   const [showReactions, setShowReactions] = useState(false);
   const [handRaised, setHandRaised] = useState(() => isHandRaised(localParticipant));
   const [moreOpen, setMoreOpen] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [endAllConfirmOpen, setEndAllConfirmOpen] = useState(false);
   const moreWrapRef = useRef<HTMLDivElement>(null);
+  const reactionWrapRef = useRef<HTMLDivElement>(null);
+  const reactButtonRef = useRef<HTMLButtonElement>(null);
   const { toast } = useToast();
+
+  // Reaction tray: close when anything else in the call is used (outside
+  // pointer-down), on Esc, and when the More dropup or a side panel opens —
+  // so it never sits on top of other controls (e.g. Lyrics in the dropup).
+  useEffect(() => {
+    if (!showReactions) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (!t) return;
+      if (reactionWrapRef.current?.contains(t) || reactButtonRef.current?.contains(t)) return;
+      setShowReactions(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowReactions(false);
+        reactButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [showReactions]);
+  useEffect(() => { if (moreOpen) setShowReactions(false); }, [moreOpen]);
+  useEffect(() => { setShowReactions(false); }, [activePanel]);
 
   // Close the overflow dropup on outside click / ESC. Only active when open.
   useEffect(() => {
@@ -2710,7 +2851,7 @@ const GoogleMeetBottomBar = ({
 
   return (
     <div className="meet-bottom-bar relative">
-      <div className="reaction-tray-wrap">
+      <div className="reaction-tray-wrap" ref={reactionWrapRef}>
         {showReactions && (
           <ReactionTray
             onSelect={async (emoji) => {
@@ -2887,7 +3028,17 @@ const GoogleMeetBottomBar = ({
             onClick={() => { if (moreOpen) setMoreOpen(false); }}
           >
           <div className="meet-btn-stack">
-            <button type="button" className="meet-icon-button" title="React" onClick={() => setShowReactions(!showReactions)}><Smile /></button>
+            <button
+              ref={reactButtonRef}
+              type="button"
+              className={`meet-icon-button ${showReactions ? 'meet-icon-button-active' : ''}`}
+              title="React"
+              aria-label="Send a reaction"
+              aria-expanded={showReactions}
+              onClick={() => setShowReactions((v) => { if (!v) onCloseLyricsComposer?.(); return !v; })}
+            >
+              <Smile />
+            </button>
             <span className="meet-btn-label">React</span>
           </div>
 
@@ -2969,7 +3120,7 @@ const GoogleMeetBottomBar = ({
             </div>
           )}
 
-          {canModerate && (
+          {canModerate && (canRecord || !!recording) && (
             <div className="meet-btn-stack">
             <button
               type="button"
@@ -3080,7 +3231,7 @@ const GoogleMeetBottomBar = ({
               </button>
               <span className="meet-btn-label">People</span>
             </div>
-            {canModerate && (
+            {isHost && (
               <div className="meet-btn-stack">
                 <button
                   type="button"
@@ -3184,17 +3335,13 @@ const GoogleMeetBottomBar = ({
           <span className="meet-btn-label">Leave</span>
           </div>
 
-          {isHost && (
+          {canModerate && (
             <div className="meet-btn-stack">
             <button
               type="button"
               className="meet-end-for-all"
               title="End call for everyone"
-              onClick={() => {
-                if (typeof window !== 'undefined' &&
-                    !window.confirm('End the call for everyone? All participants will be disconnected.')) return;
-                onEndForAll();
-              }}
+              onClick={() => setEndAllConfirmOpen(true)}
             >
               <PhoneOff className="meet-end-for-all-icon" />
             </button>
@@ -3228,7 +3375,7 @@ const GoogleMeetBottomBar = ({
         </button>
         <span className="meet-btn-label">People</span>
         </div>
-        {canModerate && (
+        {isHost && (
           <div className="meet-btn-stack">
           <button
             type="button"
@@ -3309,6 +3456,34 @@ const GoogleMeetBottomBar = ({
         </DialogContent>
       </Dialog>
 
+      <Dialog open={endAllConfirmOpen} onOpenChange={setEndAllConfirmOpen}>
+        <DialogContent className="meet-leave-dialog">
+          <DialogHeader>
+            <DialogTitle>End the call for everyone?</DialogTitle>
+            <DialogDescription>All participants will be disconnected and the meeting will end.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button
+              type="button"
+              className="meet-leave-dialog-cancel"
+              onClick={() => setEndAllConfirmOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="meet-leave-dialog-confirm"
+              onClick={() => {
+                setEndAllConfirmOpen(false);
+                onEndForAll();
+              }}
+            >
+              End for everyone
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
     </div>
   );
 };
@@ -3328,28 +3503,50 @@ const GoogleMeetBottomBar = ({
  */
 const ACTIVITY_HEARTBEAT_MS = 45_000;
 const ACTIVITY_CHECK_MS = 30_000;
+const PRESENCE_PING_MS = 60_000;
 
-const MeetingIdleGuard = ({ room, userId }: { room: string; userId?: string }) => {
+/**
+ * "Someone is really here": at least two people connected and at least one of
+ * them has a live (unmuted) camera, mic or screen share. A two-person call
+ * where people listen with cameras on is active even if nobody is speaking —
+ * that's what previously triggered the inactivity banner mid-call. A lone tab
+ * left open still goes idle and gets closed.
+ */
+function roomHasLivePresence(lkRoom: Room): boolean {
+  if (lkRoom.remoteParticipants.size < 1) return false;
+  const all: Participant[] = [lkRoom.localParticipant, ...Array.from(lkRoom.remoteParticipants.values())];
+  return all.some((p) => p.isCameraEnabled || p.isMicrophoneEnabled || p.isScreenShareEnabled);
+}
+
+const MeetingIdleGuard = ({ room, token }: { room: string; token: string }) => {
   const lkRoom = useRoomContext();
   const { toast } = useToast();
   const lastActivityRef = useRef<number>(Date.now());
   const lastSentRef = useRef<number>(0);
-  const lastSourceRef = useRef<string>('join');
   const warnedRef = useRef<boolean>(false);
+  const warningToastRef = useRef<{ dismiss: () => void } | null>(null);
   const [policy, setPolicy] = useState<{ warnMin: number; endMin: number } | null>(null);
 
-  const markActive = useCallback((source: string = 'unknown') => {
-    const now = Date.now();
-    const idleSec = ((now - lastActivityRef.current) / 1000).toFixed(0);
-    // TEMP DIAGNOSTIC: log what reset the idle clock and how much idle it discarded.
-    // Remove once the "meeting never ends" cause is confirmed.
-    // eslint-disable-next-line no-console
-    console.log(`[idle-guard] markActive source=${source} discardedIdleSec=${idleSec}`);
-    lastSourceRef.current = source;
-    lastActivityRef.current = now;
-    // Activity resumed → allow a fresh warning if it goes idle again later.
+  const markActive = useCallback(() => {
+    lastActivityRef.current = Date.now();
+    // Activity resumed → hide any "inactive" warning and allow a fresh one if
+    // it goes idle again later.
     warnedRef.current = false;
+    if (warningToastRef.current) {
+      warningToastRef.current.dismiss();
+      warningToastRef.current = null;
+    }
   }, []);
+
+  const showWarning = useCallback((description: string) => {
+    warningToastRef.current?.dismiss();
+    warningToastRef.current = toast({
+      title: '💤 This meeting looks inactive',
+      description,
+      duration: Infinity,
+      className: 'bg-slate-900 border border-amber-400/50 shadow-xl [&_*]:!text-white',
+    });
+  }, [toast]);
 
   // Fetch this room's idle policy once (drives the local warning threshold).
   useEffect(() => {
@@ -3371,20 +3568,35 @@ const MeetingIdleGuard = ({ room, userId }: { room: string; userId?: string }) =
   useEffect(() => {
     const events = ['touchstart'];
     const opts: AddEventListenerOptions = { passive: true };
-    const onDom = (ev: Event) => markActive(`dom:${ev.type}`);
+    const onDom = () => markActive();
     events.forEach((e) => window.addEventListener(e, onDom, opts));
     return () => events.forEach((e) => window.removeEventListener(e, onDom));
   }, [markActive]);
 
   // LiveKit media/presence = activity.
   useEffect(() => {
-    const onSpeakers = (speakers: unknown[]) => { if (speakers && speakers.length) markActive('speaker'); };
-    // Ignore our own idle warning (topic 'idle') — otherwise receiving the
-    // warning would itself reset the idle clock, so the room could never
-    // progress from "warned" to "ended".
-    const onDataActivity = (_p: Uint8Array, _participant?: unknown, _kind?: unknown, topic?: string) => {
-      if (topic === 'idle') return;
-      markActive('data');
+    const onSpeakers = (speakers: unknown[]) => { if (speakers && speakers.length) markActive(); };
+    // The server's idle warning (topic 'idle', sent by the server — no
+    // participant) is shown, but must NOT reset the idle clock, otherwise the
+    // room could never progress from "warned" to "ended".
+    const onDataActivity = (payload: Uint8Array, participant?: unknown, _kind?: unknown, topic?: string) => {
+      if (topic === 'idle' || !participant) {
+        if (participant) return; // a participant can't fake the server's warning
+        try {
+          const data = JSON.parse(new TextDecoder().decode(payload));
+          if (data?.type === 'idle:warning') {
+            const mins = typeof data.closesInMin === 'number' ? Math.max(1, data.closesInMin) : null;
+            // Only surface it if this client doesn't see live presence itself.
+            if (!roomHasLivePresence(lkRoom)) {
+              showWarning(mins
+                ? `It will close automatically in about ${mins} minute${mins === 1 ? '' : 's'} without activity.`
+                : 'It will close automatically soon without activity.');
+            }
+          }
+        } catch { /* ignore malformed */ }
+        return;
+      }
+      markActive();
     };
     // Only genuine "in use" signals reset the idle clock. Deliberately NOT
     // TrackSubscribed/TrackPublished/LocalTrackPublished/Participant(Dis)connected
@@ -3400,21 +3612,41 @@ const MeetingIdleGuard = ({ room, userId }: { room: string; userId?: string }) =
     ];
     handlers.forEach(([ev, fn]) => lkRoom.on(ev, fn));
     return () => { handlers.forEach(([ev, fn]) => lkRoom.off(ev, fn)); };
-  }, [lkRoom, markActive]);
+  }, [lkRoom, markActive, showWarning]);
 
   const sendHeartbeat = useCallback(() => {
     lastSentRef.current = Date.now();
+    // The LiveKit token proves we're a participant of this room — the server
+    // won't let anonymous callers keep arbitrary rooms alive.
     fetch('/api/v1/meeting/activity', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room, userId, source: lastSourceRef.current }),
+      headers: { 'Content-Type': 'application/json', 'X-LiveKit-Token': token },
+      body: JSON.stringify({ room }),
     }).catch(() => {});
-  }, [room, userId]);
+  }, [room, token]);
+
+  // "Still connected" ping — keeps the room counted as live on dashboards
+  // (roomModel.lastSeenAt) without resetting the server idle clock.
+  const lastPresenceRef = useRef<number>(0);
+  const sendPresence = useCallback(() => {
+    lastPresenceRef.current = Date.now();
+    fetch('/api/v1/meeting/activity', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-LiveKit-Token': token },
+      body: JSON.stringify({ room, presence: true }),
+    }).catch(() => {});
+  }, [room, token]);
 
   // Heartbeat-while-active + local idle warning.
   useEffect(() => {
     sendHeartbeat(); // initial beat on join
     const id = setInterval(() => {
+      // Sample presence each tick: ActiveSpeakersChanged only fires when the
+      // speaker set *changes*, so one person talking continuously — or a call
+      // where everyone listens on camera — would otherwise look idle.
+      if ((lkRoom.activeSpeakers?.length || 0) > 0 || roomHasLivePresence(lkRoom)) {
+        markActive();
+      }
       const now = Date.now();
       const idleMs = now - lastActivityRef.current;
 
@@ -3422,6 +3654,8 @@ const MeetingIdleGuard = ({ room, userId }: { room: string; userId?: string }) =
       // often than the heartbeat window — keeps writes off the hot path.
       if (idleMs < ACTIVITY_HEARTBEAT_MS && now - lastSentRef.current >= ACTIVITY_HEARTBEAT_MS) {
         sendHeartbeat();
+      } else if (now - lastSentRef.current >= PRESENCE_PING_MS && now - lastPresenceRef.current >= PRESENCE_PING_MS) {
+        sendPresence();
       }
 
       if (policy) {
@@ -3429,22 +3663,19 @@ const MeetingIdleGuard = ({ room, userId }: { room: string; userId?: string }) =
         if (idleMin >= policy.warnMin && idleMin < policy.endMin && !warnedRef.current) {
           warnedRef.current = true;
           const grace = Math.max(1, policy.endMin - policy.warnMin);
-          toast({
-            title: '💤 This meeting looks inactive',
-            description: `It will close automatically if there's no activity in about ${grace} minute${grace === 1 ? '' : 's'}.`,
-            duration: Infinity,
-            className: 'bg-slate-900 border border-amber-400/50 shadow-xl [&_*]:!text-white',
-          });
+          showWarning(`It will close automatically if there's no activity in about ${grace} minute${grace === 1 ? '' : 's'}.`);
         }
       }
     }, ACTIVITY_CHECK_MS);
     return () => clearInterval(id);
-  }, [policy, sendHeartbeat, toast]);
+  }, [policy, sendHeartbeat, sendPresence, showWarning, lkRoom, markActive]);
+
+  useEffect(() => () => { warningToastRef.current?.dismiss(); }, []);
 
   return null;
 };
 
-const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: () => void, userId?: string }) => {
+const GoogleMeetLayout = ({ room, onLeave, userId, token }: { room: string, onLeave: () => void, userId?: string, token: string }) => {
   const { localParticipant } = useLocalParticipant();
   const lkRoom = useRoomContext();
   const router = useRouter();
@@ -3498,11 +3729,15 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   const [roomWorkspaceId, setRoomWorkspaceId] = useState<string | null>(null);
   const isWorshipMode = roomMode === 'worship' || roomMode === 'hybrid';
   const isBusinessMode = roomMode === 'business' || roomMode === 'hybrid';
-  // Co-host elevation comes from a LiveKit participant attribute set by the host
-  // via /api/livekit/moderate (action: 'promote'). Re-evaluated on AttributesChanged
-  // events thanks to the existing bumpPeopleUi reducer wired to ParticipantAttributesChanged.
-  const isCohostLocal = isCohost(localParticipant);
-  // canModerate → only the room creator (host); server also enforces.
+  // Server-maintained list of promoted co-host identities. The `lk_cohost`
+  // attribute alone is self-editable, so trust needs both.
+  const [cohostIds, setCohostIds] = useState<string[]>([]);
+  // Host's plan includes recording AND storage is configured.
+  const [canRecord, setCanRecord] = useState(false);
+  // Co-host elevation: attribute set by the host via /api/livekit/moderate
+  // (action: 'promote') AND present in the server's co-host list.
+  const isCohostLocal = isCohost(localParticipant) && cohostIds.includes(localParticipant.identity);
+  // canModerate → room host (from the Clerk session); server also enforces.
   const canModerate = role === 'host';
   // canLeadWorship → host OR co-host; controls Lyrics composer & Music Mode.
   const isHost = canModerate || isCohostLocal;
@@ -3511,29 +3746,36 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   // closure values when the role lookup or local participant lands later).
   const canModerateRef = useRef(canModerate);
   const localIdentityRef = useRef<string | undefined>(localParticipant?.identity);
+  const cohostIdsRef = useRef<string[]>([]);
+  // Identities the host granted whiteboard edit access (learned from the
+  // host's own grant broadcasts) — only their whiteboard ops are applied.
+  const whiteboardEditorsRef = useRef<Set<string>>(new Set());
   useEffect(() => { canModerateRef.current = canModerate; }, [canModerate]);
   useEffect(() => { localIdentityRef.current = localParticipant?.identity; }, [localParticipant?.identity]);
-  useEffect(() => {
-    let cancelled = false;
-    const lookupId = userId || localParticipant?.identity;
-    if (!lookupId) return;
-    fetch(`/api/v1/room-role?room_id=${encodeURIComponent(room)}&user_id=${encodeURIComponent(lookupId)}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (cancelled) return;
-        if (data?.success && (data.role === 'host' || data.role === 'member' || data.role === 'guest')) {
-          setRole(data.role);
-        }
-        if (data?.mode === 'worship' || data?.mode === 'business' || data?.mode === 'hybrid') {
-          setRoomMode(data.mode);
-        }
-        if (typeof data?.workspaceId === 'string') {
-          setRoomWorkspaceId(data.workspaceId);
-        }
-      })
-      .catch((err) => console.error('role lookup failed', err));
-    return () => { cancelled = true; };
-  }, [room, userId, localParticipant?.identity]);
+  useEffect(() => { cohostIdsRef.current = cohostIds; }, [cohostIds]);
+
+  const refreshRole = useCallback(async () => {
+    try {
+      // Role comes from the Clerk session cookie — no user id in the URL.
+      const r = await meetingFetch(`/api/v1/room-role?room_id=${encodeURIComponent(room)}`, { cache: 'no-store' });
+      const data = await r.json();
+      if (data?.success && (data.role === 'host' || data.role === 'member' || data.role === 'guest')) {
+        setRole(data.role);
+      }
+      if (data?.mode === 'worship' || data?.mode === 'business' || data?.mode === 'hybrid') {
+        setRoomMode(data.mode);
+      }
+      if (typeof data?.workspaceId === 'string') {
+        setRoomWorkspaceId(data.workspaceId);
+      }
+      if (Array.isArray(data?.cohosts)) setCohostIds(data.cohosts.filter((c: unknown) => typeof c === 'string'));
+      setCanRecord(!!data?.canRecord);
+    } catch (err) {
+      console.error('role lookup failed', err);
+    }
+  }, [room]);
+
+  useEffect(() => { refreshRole(); }, [refreshRole, userId]);
 
   // --- Waiting room (host-only) ---
   // Hosts poll /api/v1/waiting-room for pending guests and can admit/deny.
@@ -3555,7 +3797,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   useEffect(() => {
     if (!canModerate) return;
     let cancelled = false;
-    fetch(`/api/v1/waiting-room/policy?room_id=${encodeURIComponent(room)}`)
+    meetingFetch(`/api/v1/waiting-room/policy?room_id=${encodeURIComponent(room)}`)
       .then((r) => r.json())
       .then((data) => {
         if (cancelled || !data?.success) return;
@@ -3566,13 +3808,10 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   }, [canModerate, room]);
 
   // Fetch passcode status for everyone (so the info panel can reflect it); the
-  // actual value only comes back when user_id is the host, keeping it private.
+  // server only includes the actual value for a signed-in host (session cookie).
   useEffect(() => {
     let cancelled = false;
-    const url = userId
-      ? `/api/v1/meeting/passcode?room_id=${encodeURIComponent(room)}&user_id=${encodeURIComponent(userId)}`
-      : `/api/v1/meeting/passcode?room_id=${encodeURIComponent(room)}`;
-    fetch(url)
+    fetch(`/api/v1/meeting/passcode?room_id=${encodeURIComponent(room)}`, { cache: 'no-store' })
       .then((r) => r.json())
       .then((data) => {
         if (cancelled || !data?.success) return;
@@ -3581,7 +3820,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
       })
       .catch((err) => console.error('passcode lookup failed', err));
     return () => { cancelled = true; };
-  }, [userId, room]);
+  }, [userId, room, canModerate]);
 
   const savePasscode = useCallback(async (enabled: boolean, code: string) => {
     if (!userId || passcodeBusy) return;
@@ -3617,7 +3856,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
     // Optimistic — flip the UI immediately, roll back on failure.
     setAllowAnyone(next);
     try {
-      const res = await fetch('/api/v1/waiting-room/policy', {
+      const res = await meetingFetch('/api/v1/waiting-room/policy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ room_id: room, allowAnyone: next, callerUserId: userId }),
@@ -3648,12 +3887,14 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   }, [userId, room, allowAnyoneBusy, toast]);
 
   useEffect(() => {
-    if (!canModerate || !userId) return;
+    // Host or co-host: admitting people is a co-host job (server:
+    // isRoomHostOrCohost — Clerk session or the LiveKit token header).
+    if (!isHost) return;
     let cancelled = false;
     const tick = async () => {
       try {
-        const res = await fetch(
-          `/api/v1/waiting-room?host=1&room_id=${encodeURIComponent(room)}&user_id=${encodeURIComponent(userId)}`
+        const res = await meetingFetch(
+          `/api/v1/waiting-room?host=1&room_id=${encodeURIComponent(room)}`
         );
         const data = await res.json();
         if (cancelled || !data?.success) return;
@@ -3676,13 +3917,12 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
     tick();
     const id = setInterval(tick, 5000);
     return () => { cancelled = true; clearInterval(id); };
-  }, [canModerate, userId, room, toast]);
+  }, [isHost, room, toast]);
 
   const decideOnGuest = useCallback(async (key: string, decision: 'admit' | 'deny') => {
-    if (!userId) return;
     setWaitingBusyKey(`${decision}:${key}`);
     try {
-      const res = await fetch('/api/v1/waiting-room/decision', {
+      const res = await meetingFetch('/api/v1/waiting-room/decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ room_id: room, key, decision, callerUserId: userId }),
@@ -3746,7 +3986,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
       });
       return;
     }
-    const requesterName = localParticipant?.name || localParticipant?.identity || 'A guest';
+    const requesterName = displayNameOf(localParticipant);
     broadcast({
       type: 'whiteboard:access-request',
       identity: localParticipant?.identity,
@@ -3792,36 +4032,25 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   const [isInsideBreakout, setIsInsideBreakout] = useState(false);
   const [parentRoomFromUrl, setParentRoomFromUrl] = useState<string | null>(null);
 
-  // Publish our app userId as a participant attribute so the host's breakout
-  // panel can map LiveKit identities → userIds. One-shot on mount.
-  useEffect(() => {
-    if (!userId || !localParticipant) return;
-    if (localParticipant.attributes?.[LK_USER_ID_ATTR] === userId) return;
-    localParticipant.setAttributes({ [LK_USER_ID_ATTR]: userId }).catch((err) => {
-      console.error('failed to publish lk_user_id', err);
-    });
-  }, [userId, localParticipant]);
-
-  // Roster used by BreakoutStarter / BreakoutManagePanel. We include only
-  // participants who have published a userId — anyone without one can't be
-  // assigned because the server keys assignments by userId. `peopleUiTick`
-  // is in the deps so attribute publishes that arrive after the first render
-  // (a guest joining seconds before the host opens the modal) cause a
-  // recompute and the guest appears in the list.
+  // Roster used by BreakoutStarter / BreakoutManagePanel. Only signed-in
+  // participants can be assigned (the server keys assignments by userId). The
+  // userId is read from the server-assigned identity (`host:<id>` /
+  // `user:<id>`), which — unlike a self-published attribute — can't be spoofed.
+  // (This also replaces the old client-side lk_user_id publish that failed with
+  // "failed to publish lk_user_id … metadata timed out".)
   const breakoutRoster = useMemo<BreakoutRosterEntry[]>(() => {
     const out: BreakoutRosterEntry[] = [];
     const seen = new Set<string>();
     const push = (uid: string | undefined | null, name: string) => {
       if (!uid || seen.has(uid)) return;
       seen.add(uid);
-      out.push({ userId: uid, name: name || uid });
+      out.push({ userId: uid, name: name || 'Participant' });
     };
     // Local user first (so the host sees themselves at the top).
-    push(userId || undefined, localParticipant?.identity || 'You');
+    push(userIdFromIdentity(localParticipant?.identity) || userId || undefined, displayNameOf(localParticipant));
     for (const p of roomParticipants) {
       if (p === localParticipant) continue;
-      const uid = p.attributes?.[LK_USER_ID_ATTR];
-      push(uid, p.identity || uid || 'Participant');
+      push(userIdFromIdentity(p.identity), displayNameOf(p));
     }
     return out;
   }, [roomParticipants, localParticipant, userId, peopleUiTick]);
@@ -3839,7 +4068,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
 
   const refetchBreakout = useCallback(async () => {
     try {
-      const res = await fetch(`/api/v1/breakout?parentRoomId=${encodeURIComponent(breakoutPollRoom)}`);
+      const res = await meetingFetch(`/api/v1/breakout?parentRoomId=${encodeURIComponent(breakoutPollRoom)}`);
       const data = await res.json();
       if (data?.success) setBreakoutSession(data.session || null);
     } catch (e) {
@@ -3862,10 +4091,11 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
 
   // Auto-route: react to (a) the host force-moving the local user to a
   // different group, (b) the session ending while we're in a child room.
-  // Only the host (canModerate) is exempt — they roam freely via jump pills.
+  // Hosts and co-hosts (who manage breakouts) are exempt — they roam freely
+  // via jump pills.
   useEffect(() => {
     if (!userId) return;
-    if (canModerate) return;
+    if (isHost) return;
 
     // Session ended → bounce child-room participants back to main.
     if (!breakoutSession || breakoutSession.status !== 'active') {
@@ -3908,7 +4138,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   }, [
     breakoutSession,
     userId,
-    canModerate,
+    isHost,
     isInsideBreakout,
     parentRoomFromUrl,
     room,
@@ -3917,12 +4147,8 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   ]);
 
   const startBreakout = async (groups: { name: string }[], assignments: Record<string, number>) => {
-    if (!userId) {
-      toast({ title: 'Sign in required', variant: 'destructive' });
-      return;
-    }
     try {
-      const res = await fetch('/api/v1/breakout', {
+      const res = await meetingFetch('/api/v1/breakout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'start', parentRoomId: room, hostUserId: userId, groups, assignments }),
@@ -3943,9 +4169,9 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   };
 
   const assignParticipant = async (targetUserId: string, groupIndex: number) => {
-    if (!breakoutSession || !userId) return;
+    if (!breakoutSession) return;
     try {
-      const res = await fetch('/api/v1/breakout', {
+      const res = await meetingFetch('/api/v1/breakout', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3974,9 +4200,9 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   };
 
   const closeBreakout = async () => {
-    if (!breakoutSession || !userId) return;
+    if (!breakoutSession) return;
     try {
-      const res = await fetch('/api/v1/breakout', {
+      const res = await meetingFetch('/api/v1/breakout', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: breakoutSession._id, hostUserId: userId, status: 'closed' }),
@@ -4008,16 +4234,21 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
       setShowWhiteboard(false);
       setMyWhiteboardAccess('idle');
 
-      const res = await fetch('/api/livekit/moderate', {
+      meetingAuth.endingForAll = true;
+      const res = await meetingFetch('/api/livekit/moderate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'end', room, callerUserId: userId }),
       });
       const data = await res.json();
-      if (!data.success) throw new Error(data.message || 'Could not end call');
+      if (!data.success) {
+        meetingAuth.endingForAll = false;
+        throw new Error(data.message || 'Could not end call');
+      }
       // Server will disconnect us too; onLeave is the local fallback for UI cleanup.
       onLeave?.();
     } catch (e: any) {
+      meetingAuth.endingForAll = false;
       toast({ title: 'Could not end call', description: e?.message, variant: 'destructive' });
     }
   };
@@ -4123,18 +4354,46 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
   };
 
   useEffect(() => {
-    const onAttrs = () => bumpPeopleUi();
+    // Host-only message types. A participant can publish any data packet, so
+    // these are applied only when the sender is the host (server-assigned
+    // `host:` identity) or a co-host on the server's list.
+    const LEADER_ONLY = new Set([
+      'lyrics:start', 'lyrics:stop', 'lyrics:index',
+      'whiteboard:open', 'whiteboard:close', 'whiteboard:clear',
+      'whiteboard:access-granted', 'whiteboard:access-denied',
+      'bible:share', 'bible:clear',
+      'music:now-playing',
+    ]);
+    const isLeader = (p?: Participant) =>
+      !!p && (isHostIdentity(p.identity) || (isCohost(p) && cohostIdsRef.current.includes(p.identity)));
+
+    const onAttrs = (changed?: Record<string, string>) => {
+      bumpPeopleUi();
+      // Someone was promoted/demoted → refresh the trusted co-host list.
+      if (changed && Object.prototype.hasOwnProperty.call(changed, 'lk_cohost')) refreshRole();
+    };
     const onData = (payload: Uint8Array, participant?: Participant) => {
       try {
         const data = JSON.parse(new TextDecoder().decode(payload));
+        if (!data || typeof data.type !== 'string') return;
+
+        // Server-originated packets have no participant.
+        if (!participant) {
+          if (data.type === 'roles:update') refreshRole();
+          // 'idle:warning' is handled by MeetingIdleGuard.
+          return;
+        }
+        if (LEADER_ONLY.has(data.type) && !isLeader(participant)) return;
+
         if (data.type === 'reaction') {
+          if (typeof data.emoji !== 'string' || data.emoji.length > 16) return;
           spawnFloatingReaction(data.emoji);
           toast({
-            description: `${participant?.identity || 'Someone'} sent ${data.emoji}`,
+            description: `${displayNameOf(participant)} sent ${data.emoji}`,
             className: "bg-white/10 border-none text-white w-fit mx-auto rounded-full px-4 py-1 mb-20",
           });
         } else if (data.type === 'lyrics:start') {
-          setLyricsVerses(Array.isArray(data.verses) ? data.verses : []);
+          setLyricsVerses(Array.isArray(data.verses) ? data.verses.filter((v: unknown) => typeof v === 'string') : []);
           setLyricsIndex(typeof data.index === 'number' ? data.index : 0);
         } else if (data.type === 'lyrics:stop') {
           setLyricsVerses([]);
@@ -4149,6 +4408,9 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         } else if (data.type === 'whiteboard:close') {
           setShowWhiteboard(false);
         } else if (data.type === 'whiteboard:op') {
+          // Only the host/co-hosts and participants the host granted edit
+          // access may change the shared board.
+          if (!isLeader(participant) && !whiteboardEditorsRef.current.has(participant.identity)) return;
           if (Array.isArray(data.elements)) {
             whiteboardSceneRef.current = data.elements;
             whiteboardIncomingRef.current?.(data.elements);
@@ -4165,16 +4427,20 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
           whiteboardSceneRef.current = null;
           whiteboardClearRef.current?.();
           setShowWhiteboard(false);
+          whiteboardEditorsRef.current = new Set();
           // Reset edit access — a fresh session means re-asking next time.
           setMyWhiteboardAccess('idle');
         } else if (data.type === 'whiteboard:access-request') {
-          // Host-only: prompt allow/deny inline in a toast.
+          // Host-only: prompt allow/deny inline in a toast. The requester is
+          // the actual sender, never an identity named in the payload.
           if (!canModerateRef.current) return;
-          const requesterId = typeof data.identity === 'string' ? data.identity : '';
-          const requesterName = typeof data.name === 'string' ? data.name : 'Someone';
+          const requesterId = participant.identity;
+          const requesterName = displayNameOf(participant);
           if (!requesterId) return;
           let toastObj: { dismiss: () => void } | null = null;
           const respond = (allow: boolean) => {
+            if (allow) whiteboardEditorsRef.current.add(requesterId);
+            else whiteboardEditorsRef.current.delete(requesterId);
             broadcast({
               type: allow ? 'whiteboard:access-granted' : 'whiteboard:access-denied',
               identity: requesterId,
@@ -4207,6 +4473,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
             className: 'bg-white/10 border-none text-white',
           });
         } else if (data.type === 'whiteboard:access-granted') {
+          if (typeof data.identity === 'string') whiteboardEditorsRef.current.add(data.identity);
           if (data.identity && data.identity === localIdentityRef.current) {
             setMyWhiteboardAccess('granted');
             toast({
@@ -4215,6 +4482,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
             });
           }
         } else if (data.type === 'whiteboard:access-denied') {
+          if (typeof data.identity === 'string') whiteboardEditorsRef.current.delete(data.identity);
           if (data.identity && data.identity === localIdentityRef.current) {
             setMyWhiteboardAccess('denied');
             toast({
@@ -4229,21 +4497,10 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         } else if (data.type === 'bible:clear') {
           setSharedBible(null);
         } else if (data.type === 'breakout:open' || data.type === 'breakout:close' || data.type === 'breakout:assigned') {
+          // Just a nudge to re-read the server's session state.
           refetchBreakout();
         } else if (data.type === 'music:now-playing') {
           setNowPlaying(typeof data.title === 'string' ? data.title : null);
-        } else if (data.type === 'idle:warning') {
-          // Server idle-sweep flagged this room as inactive. Mirror the local
-          // warning so every still-connected client sees it in sync.
-          const mins = typeof data.closesInMin === 'number' ? Math.max(1, data.closesInMin) : null;
-          toast({
-            title: '💤 This meeting looks inactive',
-            description: mins
-              ? `It will close automatically in about ${mins} minute${mins === 1 ? '' : 's'} without activity.`
-              : 'It will close automatically soon without activity.',
-            duration: Infinity,
-            className: 'bg-slate-900 border border-amber-400/50 shadow-xl [&_*]:!text-white',
-          });
         }
       } catch (e) {
         console.error('Failed to parse incoming data:', e);
@@ -4269,7 +4526,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         window.removeEventListener('singalong:note-broadcast', onLocalNoteAdded);
       }
     };
-  }, [lkRoom, toast, refetchBreakout]);
+  }, [lkRoom, toast, refetchBreakout, refreshRole]);
 
   const tracks = useTracks(
     [
@@ -4313,7 +4570,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
 
   return (
     <div className="meet-bg meet-root h-screen w-full flex flex-col overflow-hidden text-white">
-      <MeetingIdleGuard room={room} userId={userId} />
+      <MeetingIdleGuard room={room} token={token} />
       {isLocalPresenting && (
         <div className="meet-status-overlay" role="status">
           <span className="meet-status-text">You’re presenting to everyone</span>
@@ -4357,7 +4614,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         <PrayerRequestModal
           roomId={room}
           senderId={localParticipant.identity}
-          senderName={localParticipant.identity}
+          senderName={displayNameOf(localParticipant)}
           onClose={() => setShowPrayerModal(false)}
           onSubmitted={() => {
             broadcast({ type: 'prayer:new' });
@@ -4366,7 +4623,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
       )}
 
       {showGiveModal && (
-        <GiveOfferingModal onClose={() => setShowGiveModal(false)} />
+        <GiveOfferingModal roomId={room} onClose={() => setShowGiveModal(false)} />
       )}
 
       {showWhiteboard && isBusinessMode && (
@@ -4385,8 +4642,9 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         />
       )}
 
-      {/* Music Player: host-only floating panel; only mounted when open. */}
-      {showMusicPlayer && canModerate && isWorshipMode && (
+      {/* Music Player: host / co-host floating panel (same gate as its button);
+          only mounted when open. */}
+      {showMusicPlayer && isHost && isWorshipMode && (
         <MusicPlayer
           localParticipant={localParticipant}
           workspaceId={roomWorkspaceId}
@@ -4404,8 +4662,9 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         </div>
       )}
 
-      {/* Breakout: host gets the management panel; non-hosts who weren't pre-assigned see a picker. */}
-      {breakoutSession && canModerate && (
+      {/* Breakout: host / co-host get the management panel (server allows both:
+          isRoomHostOrCohost); others who weren't pre-assigned see a picker. */}
+      {breakoutSession && isHost && (
         <BreakoutManagePanel
           session={breakoutSession}
           parentRoomId={parentRoomFromUrl || room}
@@ -4416,7 +4675,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
           onClose={closeBreakout}
         />
       )}
-      {breakoutSession && !canModerate && !isInsideBreakout
+      {breakoutSession && !isHost && !isInsideBreakout
         && !(userId && breakoutSession.assignments?.[userId]) && (
           <BreakoutPicker
             session={breakoutSession}
@@ -4439,7 +4698,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         </div>
       )}
 
-      {showBreakoutStarter && canModerate && (
+      {showBreakoutStarter && isHost && (
         <BreakoutStarter
           onStart={startBreakout}
           onClose={() => setShowBreakoutStarter(false)}
@@ -4528,8 +4787,9 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
             participants={peopleInCall}
             room={room}
             isHost={canModerate}
+            canCohost={isHost}
             callerUserId={userId}
-            authorName={localParticipant?.identity || 'Anonymous'}
+            authorName={displayNameOf(localParticipant)}
             notesBumpKey={notesBumpKey}
             isWorshipMode={isWorshipMode}
             sharedBible={sharedBible}
@@ -4558,6 +4818,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         participantCount={peopleInCall.length}
         lyricsActive={lyricsActive}
         onToggleLyricsComposer={() => setShowComposer((s: boolean) => !s)}
+        onCloseLyricsComposer={() => setShowComposer(false)}
         onStopLyrics={stopLyrics}
         sendReaction={sendReaction}
         onOpenPrayer={() => setShowPrayerModal(true)}
@@ -4580,6 +4841,7 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
         onToggleMusicPlayer={() => setShowMusicPlayer((s: boolean) => !s)}
         onEndForAll={endCallForAll}
         waitingCount={waitingEntries.length}
+        canRecord={canRecord}
       />
     </div>
   );
@@ -4588,6 +4850,9 @@ const GoogleMeetLayout = ({ room, onLeave, userId }: { room: string, onLeave: ()
 const LiveKitMeeting = ({ room, identity, userId, admitKey, onDisconnected }: LiveKitMeetingProps) => {
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Shown instead of jumping straight to the feedback popup when the server
+  // disconnected us: removed by the host, or the meeting was ended.
+  const [endNotice, setEndNotice] = useState<'removed' | 'ended' | null>(null);
   const router = useRouter();
   const { toast } = useToast();
 
@@ -4606,17 +4871,27 @@ const LiveKitMeeting = ({ room, identity, userId, admitKey, onDisconnected }: Li
   useEffect(() => {
     const fetchToken = async () => {
       try {
-        // userId lets the server short-circuit the host past the waiting room.
-        // admit_key is required for everyone else — set by the meeting page once
-        // the host clicks Admit.
-        const params = new URLSearchParams({ room, identity });
-        if (userId) params.set('user_id', userId);
+        // The server derives identity + host role from the Clerk session
+        // cookie; we only send the display name. admit_key is required for
+        // non-hosts — set by the meeting page once the host clicks Admit.
+        const params = new URLSearchParams({ room, name: identity });
         if (admitKey) params.set('admit_key', admitKey);
-        const resp = await fetch(`/api/livekit/token?${params.toString()}`);
+        const resp = await fetch(`/api/livekit/token?${params.toString()}`, { cache: 'no-store' });
         const data = await resp.json();
 
         if (data.token) {
+          meetingAuth.token = data.token;
+          meetingAuth.admitKey = admitKey || null;
           setToken(data.token);
+        } else if (data.code === 'meeting_ended') {
+          setError('This meeting has ended.');
+          return;
+        } else if (data.code === 'removed_by_host' || data.code === 'admission_denied') {
+          setError('The host removed you from this meeting.');
+          return;
+        } else if (data.code === 'plan_limit') {
+          setError(data.error || 'Your plan’s daily meeting limit has been reached. Upgrade to host more.');
+          return;
         } else if (data.code === 'plan_capacity') {
           // Room is at the host's plan participant cap — surface the host-
           // facing reason verbatim so the joiner knows it's not a network
@@ -4643,6 +4918,11 @@ const LiveKitMeeting = ({ room, identity, userId, admitKey, onDisconnected }: Li
     };
 
     fetchToken();
+    return () => {
+      meetingAuth.token = null;
+      meetingAuth.admitKey = null;
+      meetingAuth.endingForAll = false;
+    };
   }, [room, identity, userId, admitKey, toast]);
 
   if (error) {
@@ -4660,8 +4940,6 @@ const LiveKitMeeting = ({ room, identity, userId, admitKey, onDisconnected }: Li
     );
   }
 
-  if (!token) return <Loader />;
-
   // User-initiated leave (UI button). Always navigates — no isUnmounting guard.
   const handleLeave = () => {
     if (onDisconnected) {
@@ -4671,11 +4949,58 @@ const LiveKitMeeting = ({ room, identity, userId, admitKey, onDisconnected }: Li
     }
   };
 
+  if (endNotice) {
+    const removed = endNotice === 'removed';
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-[#202124] text-white p-4 text-center" role="alert">
+        <h2 className="text-2xl font-bold mb-3">
+          {removed ? 'You were removed from the meeting' : 'This meeting has ended'}
+        </h2>
+        <p className="text-gray-300 mb-6 max-w-md">
+          {removed
+            ? 'You were removed from the meeting by the host. You can ask to join again from the meeting link if the host allows it.'
+            : 'The host ended this meeting for everyone, or it closed after a period of inactivity.'}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={handleLeave}
+            className="bg-blue-600 px-6 py-2 rounded-md hover:bg-blue-700 transition"
+          >
+            Continue
+          </button>
+          <button
+            type="button"
+            onClick={() => router.push('/dashboard')}
+            className="border border-white/30 px-6 py-2 rounded-md hover:bg-white/10 transition"
+          >
+            Return to Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!token) return <Loader />;
+
   // LiveKit room disconnect event. Guarded against StrictMode's dev
   // mount→unmount→remount dance, which fires a phantom disconnect we
-  // must not interpret as a user-initiated leave.
-  const handleRoomDisconnected = () => {
+  // must not interpret as a user-initiated leave. Server-side removals and
+  // "End for everyone" get an explanatory notice first.
+  const handleRoomDisconnected = (reason?: DisconnectReason) => {
     if (isUnmountingRef.current) return;
+    if (meetingAuth.endingForAll) {
+      handleLeave();
+      return;
+    }
+    if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
+      setEndNotice('removed');
+      return;
+    }
+    if (reason === DisconnectReason.ROOM_DELETED) {
+      setEndNotice('ended');
+      return;
+    }
     handleLeave();
   };
 
@@ -4699,7 +5024,7 @@ const LiveKitMeeting = ({ room, identity, userId, admitKey, onDisconnected }: Li
       style={{ height: '100vh' }}
     >
       <LayoutContextProvider>
-        <GoogleMeetLayout room={room} onLeave={handleLeave} userId={userId} />
+        <GoogleMeetLayout room={room} onLeave={handleLeave} userId={userId} token={token} />
       </LayoutContextProvider>
       <RoomAudioRenderer />
     </LiveKitRoom>

@@ -29,7 +29,7 @@ const Navbar = () => {
             <div className="max-sm:hidden">
               <ThemeToggle />
             </div>
-            <UserButton afterSignOutUrl="/sign-in" appearance={{ elements: { userButtonAvatarBox: 'custom-avatar' } }} />
+            <UserButton appearance={{ elements: { userButtonAvatarBox: 'custom-avatar' } }} />
             <span className="max-sm:hidden" style={{ fontSize: '14px', fontWeight: 500 }}>{user?.fullName || user?.firstName}</span>
           </div>
         </SignedIn>

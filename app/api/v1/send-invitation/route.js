@@ -3,7 +3,21 @@ import connectDB from '@/lib/connnectDB'
 import roomModel from '@/lib/roomModel';
 import sendEmail from '@/lib/sendEmail'
 import { clerkClient } from '@clerk/nextjs/server';
+import { requireUser, isRoomHost, forbidden } from '@/lib/auth';
 
+/**
+ * POST /api/v1/send-invitation  { room_id, emails: string[] }
+ *
+ * Signed-in host of the room only (`user_id` in the body is ignored — the
+ * sender is the session user). At most MAX_RECIPIENTS valid, de-duplicated
+ * addresses per request, and at most MAX_PER_HOUR recipients per sender per
+ * hour (in-memory, per server instance).
+ */
+
+const MAX_RECIPIENTS = 20;
+const MAX_PER_HOUR = 100;
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]{2,}$/;
+const sentLog = new Map(); // userId → number[] (timestamps, one per recipient)
 
 function formatDate(datestring) {
     if (!datestring) return 'Anytime — meeting room is open';
@@ -21,17 +35,60 @@ function formatDate(datestring) {
 
 export const POST = async (req) => {
     try {
-     await connectDB()
-     const {room_id, emails,user_id} = await req.json();
-     const roomdetails = await roomModel.findOne({room_id});
-     if (!roomdetails) {
-        return NextResponse.json({success: false, message: 'Room not found'}, {status: 404});
-     }
-     const userdetail = await clerkClient.users.getUser(user_id);
-     // Personal rooms (created lazily) don't have a scheduleTime — fall back
-     // to start_time so the email still shows a sensible date.
-     const dateForEmail = roomdetails.scheduleTime || roomdetails.start_time;
-     const meesage = `
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+
+        const { room_id, emails } = await req.json().catch(() => ({}));
+        if (!room_id || !Array.isArray(emails)) {
+            return NextResponse.json({ success: false, message: 'room_id and emails are required' }, { status: 400 });
+        }
+
+        // Normalise + de-dupe; drop anything that isn't a plain email address.
+        const recipients = [...new Set(
+            emails
+                .filter((e) => typeof e === 'string')
+                .map((e) => e.trim().toLowerCase())
+                .filter((e) => e.length <= 254 && EMAIL_RE.test(e))
+        )];
+        if (recipients.length === 0) {
+            return NextResponse.json({ success: false, message: 'Add at least one valid email address' }, { status: 400 });
+        }
+        if (recipients.length > MAX_RECIPIENTS) {
+            return NextResponse.json(
+                { success: false, message: `You can invite up to ${MAX_RECIPIENTS} people at a time` },
+                { status: 400 }
+            );
+        }
+
+        await connectDB()
+        const roomdetails = await roomModel.findOne({ room_id }).lean();
+        if (!roomdetails) {
+            return NextResponse.json({ success: false, message: 'Room not found' }, { status: 404 });
+        }
+        if (!(await isRoomHost(roomdetails, userId))) {
+            return forbidden('Only the host can send invitations');
+        }
+
+        const now = Date.now();
+        const recent = (sentLog.get(userId) || []).filter((t) => now - t < 60 * 60 * 1000);
+        if (recent.length + recipients.length > MAX_PER_HOUR) {
+            return NextResponse.json(
+                { success: false, message: 'Invitation limit reached. Please try again later.' },
+                { status: 429 }
+            );
+        }
+        sentLog.set(userId, [...recent, ...recipients.map(() => now)]);
+
+        let senderName = '';
+        try {
+            const userdetail = await clerkClient.users.getUser(userId);
+            senderName = `${userdetail.firstName || ''} ${userdetail.lastName || ''}`.trim();
+        } catch { /* fall back to a generic sign-off */ }
+
+        // Personal rooms (created lazily) don't have a scheduleTime — fall back
+        // to start_time so the email still shows a sensible date.
+        const dateForEmail = roomdetails.scheduleTime || roomdetails.start_time;
+        const meesage = `
 Hello,
 
 I hope this message finds you well! I would like to invite you to a meeting.
@@ -48,24 +105,37 @@ Please let me know if you can attend. Feel free to reach out if you have any que
 Looking forward to your response!
 
 Best regards,
-${userdetail.firstName || ''} ${userdetail.lastName || ''}
+${senderName || 'Your host'}
 
      `
-     const sendEmailsInBatches = async (emails, batchSize) => {
-        for (let i = 0; i < emails.length; i += batchSize) {
-            const batch = emails.slice(i, i + batchSize);
-            await Promise.all(batch.map(email => {
-                return sendEmail(email,`You're Invited to a Meeting.`,meesage)
-            }));
+        // Send in batches of 10. sendEmail throws on failure — collect which
+        // addresses failed instead of reporting a false success.
+        const failed = [];
+        for (let i = 0; i < recipients.length; i += 10) {
+            const batch = recipients.slice(i, i + 10);
+            const results = await Promise.allSettled(
+                batch.map((email) => sendEmail(email, `You're Invited to a Meeting.`, meesage))
+            );
+            results.forEach((r, idx) => { if (r.status === 'rejected') failed.push(batch[idx]); });
         }
-    };
-
-    // Send emails in batches of 10
-    await sendEmailsInBatches(emails, 10);
-
-     return NextResponse.json({success: true},{status: 200});
+        const sent = recipients.length - failed.length;
+        if (sent === 0) {
+            return NextResponse.json(
+                { success: false, sent: 0, failed, message: 'Could not send the invitations. Please try again.' },
+                { status: 502 }
+            );
+        }
+        return NextResponse.json(
+            {
+                success: true,
+                sent,
+                failed,
+                ...(failed.length ? { message: `Sent ${sent} of ${recipients.length}. Could not reach: ${failed.join(', ')}` } : {}),
+            },
+            { status: 200 }
+        );
     } catch (error) {
-     return NextResponse.json({success: false,message: error.message},{status: 500})
+        console.error('POST /api/v1/send-invitation error:', error);
+        return NextResponse.json({ success: false, message: 'Could not send invitations. Please try again.' }, { status: 500 })
     }
-     
- }
+}

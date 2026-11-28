@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/connnectDB";
 import workspaceModel from "@/lib/workspaceModel";
 import workspaceMemberModel from "@/lib/workspaceMemberModel";
+import { requireUser } from "@/lib/auth";
+import { serverError } from "@/lib/requestGuards";
 
 /**
  * POST /api/v1/workspace/ensure-default
- * Body: { user_id, firstName?, mode? }
+ * Body: { firstName?, mode? }   (auth required; body user_id is ignored)
  *
  * Idempotently makes sure the user has at least one workspace + membership.
  * Used by the migration path: existing users get a default Worship workspace
@@ -15,11 +17,17 @@ import workspaceMemberModel from "@/lib/workspaceMemberModel";
  */
 export async function POST(req) {
     try {
-        await connectDB();
-        const { user_id, firstName, mode = 'worship' } = await req.json();
-        if (!user_id) {
-            return NextResponse.json({ success: false, message: 'user_id is required' }, { status: 400 });
+        const { userId: user_id, error } = requireUser(req);
+        if (error) return error;
+        let body = {};
+        try {
+            body = (await req.json()) || {};
+        } catch {
+            body = {};
         }
+        const mode = body.mode || 'worship';
+        const firstName = typeof body.firstName === 'string' ? body.firstName.trim().slice(0, 40) : '';
+        await connectDB();
 
         // Already have a workspace? Return the most recent one.
         const existing = await workspaceMemberModel
@@ -51,6 +59,6 @@ export async function POST(req) {
         return NextResponse.json({ success: true, workspace: ws, created: true }, { status: 201 });
     } catch (error) {
         console.error('POST /api/v1/workspace/ensure-default error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not set up your workspace');
     }
 }

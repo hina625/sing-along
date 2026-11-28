@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/connnectDB";
 import roomModel from "@/lib/roomModel";
 import { notify } from "@/lib/notify";
+import { safeEqualSecret } from "@/lib/requestGuards";
 
 /**
  * Cron-friendly endpoint: fans out "starts in N mins" notifications.
@@ -21,15 +22,13 @@ async function handle(req) {
     try {
         const cronSecret = process.env.CRON_SECRET;
         if (!cronSecret) {
-            return NextResponse.json({
-                success: false,
-                message: 'CRON_SECRET env var is not set — refusing to run',
-            }, { status: 500 });
+            console.error('check-upcoming: CRON_SECRET is not set — refusing to run');
+            return NextResponse.json({ success: false, message: 'Not available' }, { status: 503 });
         }
 
         const { searchParams } = new URL(req.url);
         const secret = searchParams.get('secret') || req.headers.get('x-cron-secret');
-        if (secret !== cronSecret) {
+        if (!safeEqualSecret(secret || '', cronSecret)) {
             return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
         }
 
@@ -76,7 +75,7 @@ async function handle(req) {
         }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/notifications/check-upcoming error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Something went wrong' }, { status: 500 });
     }
 }
 

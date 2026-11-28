@@ -1,5 +1,5 @@
 "use client"
-import React, { useContext, useEffect, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { MdOutlineContentCopy, MdPersonAdd,MdClose } from "react-icons/md";
 import { IoMdShareAlt } from "react-icons/io";
 import { useUser } from '@clerk/nextjs';
@@ -23,12 +23,9 @@ import {
     LinkedinIcon
 } from 'react-share';
 import axios from 'axios';
-import { subscriptionContext } from '@/providers/SubscriptionProvider';
-import { planslist } from '@/constants';
 import InvitePeaople from '@/components/InvitePeaople';
 import WhatsAppInvite from '@/components/WhatsAppInvite';
 import CalendarShare from '@/components/CalendarShare';
-import { Input } from '@/components/ui/input';
 
 interface TypeParams {
     id: string
@@ -45,7 +42,7 @@ interface MeetingInfoLite {
     endTime: string | null;
 }
 
-const page = ({ params }: PropsType) => {
+const BeforeMeetPage = ({ params }: PropsType) => {
     const { user } = useUser()
     const { toast } = useToast();
     const [open, setOpen] = useState(false);
@@ -53,9 +50,18 @@ const page = ({ params }: PropsType) => {
     const [emails,setEmails] = useState<string[]>([])
     const [email,setEmail] = useState<string>('')
     const [meetingInfo, setMeetingInfo] = useState<MeetingInfoLite | null>(null);
-    const url = `${process.env.NEXT_PUBLIC_BASE_URL}/meeting/${params?.id}`
+    // Share link points at the origin the host is actually on (falls back to
+    // the configured base URL during SSR).
+    const [origin, setOrigin] = useState((process.env.NEXT_PUBLIC_BASE_URL || '').replace(/\/$/, ''));
+    useEffect(() => { setOrigin(window.location.origin); }, []);
+    const url = `${origin}/meeting/${params?.id}`
+    // Display name the host chose in the create/join modal (same key the
+    // meeting page reads), falling back to the Clerk profile.
+    const [chosenName, setChosenName] = useState('');
+    useEffect(() => {
+        try { setChosenName((sessionStorage.getItem('pendingDisplayName') || '').trim()); } catch { /* ignore */ }
+    }, []);
 
-    const { subscription } = useContext(subscriptionContext)
     const router = useRouter()
 
     useEffect(() => {
@@ -86,31 +92,39 @@ const page = ({ params }: PropsType) => {
         }
     };
 
+    const [starting, setStarting] = useState(false);
+    const [sending, setSending] = useState(false);
+
     const handleStart = async () => {
+        if (starting) return;
+        setStarting(true);
         try {
-            let end_time;
-            if (subscription == 'starter') {
-                end_time = new Date(Date.now() + 1 * 60 * 60 * 1000).toUTCString()
-            } else if (subscription == 'plus') {
-                end_time = new Date(Date.now() + 2 * 60 * 60 * 1000).toUTCString()
-            } else {
-                end_time = new Date(Date.now() + planslist['free']?.min * 60 * 1000).toUTCString()
-            }
-            const res = await axios.put(`/api/v1/create-room?room_id=${params.id}`, {
-                start_time: new Date().toUTCString(),
-                end_time
-            });
-
-            console.log(res.data);
+            // The server sets start/end from the host's plan length
+            // (planslist[plan].min) — nothing time-related is sent from here.
+            await axios.put(`/api/v1/create-room?room_id=${encodeURIComponent(params.id)}`, { action: 'start' });
             router.push(`/meeting/${params.id}`)
-        } catch (error) {
-
+        } catch (error: any) {
+            setStarting(false);
+            toast({
+                title: 'Could not start the meeting',
+                description: error?.response?.data?.message || 'Please try again.',
+                variant: 'destructive',
+            });
         }
     }
 
     const handleAddEmail = () => {
-        if(!email) return
-        setEmails(prev => [...prev,email]);
+        const trimmed = email.trim().toLowerCase();
+        if (!trimmed) return;
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+            toast({ title: 'Enter a valid email address', variant: 'destructive' });
+            return;
+        }
+        if (emails.length >= 20) {
+            toast({ title: 'You can invite up to 20 people at a time' });
+            return;
+        }
+        setEmails(prev => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
         setEmail('');
     }
 
@@ -121,24 +135,37 @@ const page = ({ params }: PropsType) => {
     }
 
     const handleSendInvitation = async () => {
-        if(emails.length == 0) return;
-        console.log('calll')
+        if (emails.length == 0 || sending) return;
+        setSending(true);
         try {
-            const res = await axios.post('/api/v1/send-invitation',{emails,room_id: params?.id,user_id: user?.id});
-       
-            setIsOpen(false);
+            const res = await axios.post('/api/v1/send-invitation', { emails, room_id: params?.id });
+            const failed: string[] = res.data?.failed || [];
+            if (failed.length) {
+                // Keep only the addresses that didn't go through so they can retry.
+                setEmails(failed);
+                toast({ title: 'Some invitations were not sent', description: res.data?.message, variant: 'destructive' });
+            } else {
+                setIsOpen(false);
+                setEmails([]);
+                toast({ title: "Invitations sent" });
+            }
+        } catch (error: any) {
             toast({
-                title: "Send Successfully"
+                title: 'Could not send invitations',
+                description: error?.response?.data?.message || 'Please try again.',
+                variant: 'destructive',
             });
-            setEmails([]);
-        } catch (error) {
-            console.log((error as Error).message)
+        } finally {
+            setSending(false);
         }
     }
+
+    const displayName = chosenName || user?.fullName || user?.username || user?.firstName || 'you';
+
     return (
         <section className='flex items-center justify-center p-5 flex-col'>
             <div className='w-full max-w-[30rem] min-h-[20rem] relative shadow-md rounded-md border border-gray-100 flex p-4 flex-col gap-5 bg-white'>
-                <h2 className='text-black/90 text-3xl text-center'>Your Meeting Ready</h2>
+                <h2 className='text-black/90 text-3xl text-center'>Your Meeting Is Ready</h2>
                 <p className='text-black/60 text-center'>Or share this meeting link with others that you want in the meeting</p>
                 <div className='flex flex-wrap items-center justify-between gap-4'>
 
@@ -158,8 +185,8 @@ const page = ({ params }: PropsType) => {
                     description={meetingInfo?.title || undefined}
                     className="my-2"
                 />
-                <button className='bg-foregroud-primary px-4 py-2 rounded-md text-white flex items-center gap-3 w-[7rem] hover:scale-105 mx-auto' onClick={handleStart}>Start Now</button>
-                <p className='text-black/60 text-center'>joined as <span className='text-foregroud-primary'>{user?.primaryEmailAddress?.emailAddress}</span></p>
+                <button className='bg-foregroud-primary px-4 py-2 rounded-md text-white flex items-center gap-3 w-[7rem] hover:scale-105 mx-auto' onClick={handleStart} disabled={starting}>{starting ? 'Starting…' : 'Start Now'}</button>
+                <p className='text-black/60 text-center'>joined as <span className='text-foregroud-primary'>{displayName}</span></p>
 
             </div>
 
@@ -242,9 +269,9 @@ const page = ({ params }: PropsType) => {
                         <button
                             className='bg-foregroud-primary px-4 py-3 rounded-md text-white flex items-center justify-center gap-2 hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 mt-auto'
                             onClick={handleSendInvitation}
-                            disabled={emails.length === 0}
+                            disabled={emails.length === 0 || sending}
                         >
-                            Send Email Invites <IoMdShareAlt />
+                            {sending ? 'Sending…' : 'Send Email Invites'} <IoMdShareAlt />
                         </button>
                     </div>
 
@@ -257,4 +284,4 @@ const page = ({ params }: PropsType) => {
     )
 }
 
-export default page
+export default BeforeMeetPage

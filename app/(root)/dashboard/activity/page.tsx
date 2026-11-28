@@ -103,7 +103,7 @@ const ActivityPage = () => {
     if (!user?.id) return;
     setLoading(true);
     try {
-      const params = new URLSearchParams({ host_user_id: user.id, limit: '120' });
+      const params = new URLSearchParams({ limit: '120' });
       if (activeWorkspace?._id) params.set('workspace_id', activeWorkspace._id);
       const res = await axios.get(`/api/v1/activity?${params.toString()}`);
       if (res.data?.success) setEvents(res.data.events || []);

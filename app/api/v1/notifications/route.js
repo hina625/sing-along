@@ -1,29 +1,31 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/connnectDB";
 import notificationModel from "@/lib/notificationModel";
+import { requireUser } from "@/lib/auth";
+import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
 
 /**
- * Notifications API.
+ * Notifications API — the caller only ever sees / changes their OWN
+ * notifications (identity from the Clerk session: cookie on web, Bearer from
+ * the app). `user_id` params are accepted for old clients but ignored.
  *
- * GET    ?user_id=...&unreadOnly=1&limit=50    list user's notifications
- *                                              also returns { unreadCount } for the bell badge
- * POST   { userId, type, title, body?, link?, icon? }   create one (server-side use)
- * PATCH  { id, isRead }                        mark a single as read/unread
- *        { user_id, markAllRead: true }        mark all as read for a user
+ * GET    ?unreadOnly=1&limit=50       list caller's notifications + { unreadCount }
+ * PATCH  { id, isRead }               mark one of the caller's notifications
+ *        { markAllRead: true }        mark all of the caller's notifications read
+ *
+ * There is intentionally no public POST: notifications are created
+ * server-side only, via lib/notify.js.
  */
 
 export async function GET(req) {
     try {
-        await connectDB();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
         const { searchParams } = new URL(req.url);
-        const userId = searchParams.get('user_id');
         const unreadOnly = searchParams.get('unreadOnly') === '1';
-        const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 200);
+        const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '50', 10) || 50, 1), 200);
 
-        if (!userId) {
-            return NextResponse.json({ success: false, message: 'user_id is required' }, { status: 400 });
-        }
-
+        await connectDB();
         const filter = { userId };
         if (unreadOnly) filter.isRead = false;
 
@@ -35,56 +37,44 @@ export async function GET(req) {
         return NextResponse.json({ success: true, notifications, unreadCount }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/notifications error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-    }
-}
-
-export async function POST(req) {
-    try {
-        await connectDB();
-        const { userId, type, title, body = '', link = null, icon = null } = await req.json();
-
-        if (!userId || !type || !title) {
-            return NextResponse.json(
-                { success: false, message: 'userId, type, and title are required' },
-                { status: 400 }
-            );
-        }
-
-        const created = await notificationModel.create({
-            userId, type, title, body, link, icon,
-        });
-
-        return NextResponse.json({ success: true, notification: created }, { status: 201 });
-    } catch (error) {
-        console.error('POST /api/v1/notifications error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not load notifications');
     }
 }
 
 export async function PATCH(req) {
     try {
-        await connectDB();
-        const body = await req.json();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
+        }
 
-        // Bulk: mark all read for a user.
-        if (body?.markAllRead && body?.user_id) {
+        await connectDB();
+
+        // Bulk: mark all read for the caller.
+        if (body?.markAllRead) {
             const result = await notificationModel.updateMany(
-                { userId: body.user_id, isRead: false },
+                { userId, isRead: false },
                 { isRead: true }
             );
             return NextResponse.json({ success: true, modified: result.modifiedCount }, { status: 200 });
         }
 
-        // Single update.
-        const { id, isRead = true } = body || {};
-        if (!id) {
-            return NextResponse.json({ success: false, message: 'id is required' }, { status: 400 });
+        // Single update — only the caller's own notification.
+        const { id } = body || {};
+        const isRead = body?.isRead === undefined ? true : body.isRead === true;
+        if (!id) return badRequest('id is required');
+        if (!isObjectId(String(id))) return badRequest('Invalid id');
+        const updated = await notificationModel.findOneAndUpdate({ _id: id, userId }, { isRead }, { new: true });
+        if (!updated) {
+            return NextResponse.json({ success: false, message: 'Notification not found' }, { status: 404 });
         }
-        const updated = await notificationModel.findByIdAndUpdate(id, { isRead }, { new: true });
         return NextResponse.json({ success: true, notification: updated }, { status: 200 });
     } catch (error) {
         console.error('PATCH /api/v1/notifications error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not update notification');
     }
 }

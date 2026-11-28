@@ -26,7 +26,10 @@ interface PrayerRequest {
   prayedBy?: string[];
 }
 
-const STATUS_TABS: { key: Status; label: string }[] = [
+type Tab = 'all' | Status;
+
+const STATUS_TABS: { key: Tab; label: string }[] = [
+  { key: 'all', label: 'All' },
   { key: 'pending', label: 'Pending' },
   { key: 'prayed', label: 'Supported' },
   { key: 'archived', label: 'Archived' },
@@ -37,32 +40,25 @@ const PrayerRequestsPage = () => {
   const { activeWorkspace, can } = useContext(WorkspaceContext);
   const canManage = can('prayerRequests', 'manage');
   const { toast } = useToast();
-  const [tab, setTab] = useState<Status>('pending');
+  // Default to "All" so the landing view never looks empty while requests
+  // exist under another tab.
+  const [tab, setTab] = useState<Tab>('all');
   const [visibility, setVisibility] = useState<Visibility>('all');
-  const [requests, setRequests] = useState<PrayerRequest[]>([]);
+  const [allRequests, setAllRequests] = useState<PrayerRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Fetch every status once and split into tabs client-side, so the per-tab
+  // counts are always consistent with what each tab shows.
   const fetchRequests = useCallback(async () => {
     if (!user?.id) return;
     setLoading(true);
     try {
-      const params = new URLSearchParams({
-        host_user_id: user.id,
-        visibility,
-        limit: '200',
-      });
-      // The "Supported" tab is per-user — show only requests this user has supported.
-      // Pending / Archived stay tied to the global status.
-      if (tab === 'prayed') {
-        params.set('prayed_by', user.id);
-      } else {
-        params.set('status', tab);
-      }
+      const params = new URLSearchParams({ visibility, limit: '500' });
       if (activeWorkspace?._id) params.set('workspace_id', activeWorkspace._id);
       const res = await axios.get(`/api/v1/prayer-request?${params.toString()}`);
       if (res.data?.success) {
-        setRequests(res.data.requests || []);
+        setAllRequests(res.data.requests || []);
       }
     } catch (err) {
       console.error('Failed to load requests', err);
@@ -70,7 +66,7 @@ const PrayerRequestsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [user?.id, activeWorkspace?._id, tab, visibility, toast]);
+  }, [user?.id, activeWorkspace?._id, visibility, toast]);
 
   useEffect(() => {
     if (isLoaded) fetchRequests();
@@ -83,11 +79,25 @@ const PrayerRequestsPage = () => {
     return () => clearInterval(t);
   }, [isLoaded, fetchRequests]);
 
+  // "Supported" = requests I personally support OR globally marked supported.
+  const inTab = useCallback((r: PrayerRequest, t: Tab) => {
+    if (t === 'all') return true;
+    if (t === 'prayed') return r.status === 'prayed' || (!!user?.id && (r.prayedBy || []).includes(user.id));
+    return r.status === t;
+  }, [user?.id]);
+
+  const requests = useMemo(() => allRequests.filter((r) => inTab(r, tab)), [allRequests, tab, inTab]);
+  const tabCounts = useMemo(() => {
+    const out: Record<Tab, number> = { all: 0, pending: 0, prayed: 0, archived: 0 };
+    for (const t of STATUS_TABS) out[t.key] = allRequests.filter((r) => inTab(r, t.key)).length;
+    return out;
+  }, [allRequests, inTab]);
+
   const toggleSupport = async (req: PrayerRequest) => {
     if (!user?.id) return;
     // Optimistic — flip locally immediately so the heart fills without a roundtrip lag.
     const isSupporting = (req.prayedBy || []).includes(user.id);
-    setRequests((cur) => cur.map((r) => {
+    setAllRequests((cur) => cur.map((r) => {
       if (r._id !== req._id) return r;
       const next = isSupporting
         ? (r.prayedBy || []).filter((u) => u !== user.id)
@@ -98,25 +108,17 @@ const PrayerRequestsPage = () => {
       const res = await axios.patch('/api/v1/prayer-request', {
         id: req._id,
         action: 'togglePray',
-        user_id: user.id,
       });
       if (!res.data?.success) throw new Error(res.data?.message || 'Failed');
       // Sync to server's truth.
       const serverPrayedBy: string[] = res.data.request?.prayedBy || [];
-      const nowSupporting: boolean = !!res.data.praying;
-      setRequests((cur) => {
-        // On the Supported tab, drop the row when the user un-supports IF the
-        // request isn't also globally supported (status === 'prayed'). Globally
-        // supported requests stay visible on the tab regardless of personal heart.
-        const serverStatus = res.data.request?.status;
-        if (tab === 'prayed' && !nowSupporting && serverStatus !== 'prayed') {
-          return cur.filter((r) => r._id !== req._id);
-        }
-        return cur.map((r) => (r._id === req._id ? { ...r, prayedBy: serverPrayedBy } : r));
-      });
+      const serverStatus: Status | undefined = res.data.request?.status;
+      setAllRequests((cur) => cur.map((r) => (r._id === req._id
+        ? { ...r, prayedBy: serverPrayedBy, status: serverStatus || r.status }
+        : r)));
     } catch (err) {
       // Roll back on failure.
-      setRequests((cur) => cur.map((r) => {
+      setAllRequests((cur) => cur.map((r) => {
         if (r._id !== req._id) return r;
         return { ...r, prayedBy: req.prayedBy || [] };
       }));
@@ -128,9 +130,12 @@ const PrayerRequestsPage = () => {
     if (!user?.id) return;
     setBusyId(id);
     try {
-      const res = await axios.patch('/api/v1/prayer-request', { id, status, user_id: user.id });
+      const res = await axios.patch('/api/v1/prayer-request', { id, status });
       if (res.data?.success) {
-        setRequests((cur) => cur.filter((r) => r._id !== id));
+        const updated = res.data.request as PrayerRequest | undefined;
+        setAllRequests((cur) => cur.map((r) => (r._id === id
+          ? { ...r, status, prayedBy: updated?.prayedBy || r.prayedBy }
+          : r)));
         toast({
           title: status === 'prayed' ? 'Marked as supported' : status === 'archived' ? 'Archived' : 'Restored',
           className: 'bg-white/10 border-none text-white',
@@ -186,7 +191,7 @@ const PrayerRequestsPage = () => {
                 : 'bg-white/5 text-white/70 hover:bg-white/10'
             }`}
           >
-            {t.label}
+            {t.label} <span className="opacity-70">({tabCounts[t.key]})</span>
           </button>
         ))}
         <div className="ml-auto flex items-center gap-2">
@@ -225,7 +230,7 @@ const PrayerRequestsPage = () => {
             </>
           ) : (
             <>
-              <p className="text-lg">No {tab} requests.</p>
+              <p className="text-lg">{tab === 'all' ? 'No requests yet.' : `No ${tab} requests.`}</p>
               <p className="text-sm mt-2">When someone submits a request, it will appear here.</p>
             </>
           )}
@@ -281,7 +286,7 @@ const PrayerRequestsPage = () => {
                 </div>
                 {canManage && (
                   <div className="flex sm:flex-col gap-2 shrink-0">
-                    {tab !== 'prayed' && (
+                    {r.status !== 'prayed' && r.status !== 'archived' && (
                       <button
                         type="button"
                         onClick={() => updateStatus(r._id, 'prayed')}
@@ -291,7 +296,7 @@ const PrayerRequestsPage = () => {
                         <Check size={16} /> Mark Supported
                       </button>
                     )}
-                    {tab !== 'archived' && (
+                    {r.status !== 'archived' && (
                       <button
                         type="button"
                         onClick={() => updateStatus(r._id, 'archived')}
@@ -301,7 +306,7 @@ const PrayerRequestsPage = () => {
                         <Archive size={16} /> Archive
                       </button>
                     )}
-                    {tab === 'archived' && (
+                    {r.status === 'archived' && (
                       <button
                         type="button"
                         onClick={() => updateStatus(r._id, 'pending')}

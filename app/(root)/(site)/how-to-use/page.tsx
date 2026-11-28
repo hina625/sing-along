@@ -20,7 +20,7 @@ const HowToUsePage = () => {
             <PageHero
                 eyebrow="How it works"
                 title={<>Master Your <br /><Gold>Performance</Gold></>}
-                sub="Discover how to navigate the Sing Along platform, host global meetings, and ensure the highest quality for your audience."
+                sub="Discover how to navigate the SingAlong Connect platform, host global meetings, and ensure the highest quality for your audience."
             />
 
             <section className={sectionCls}>
@@ -88,7 +88,7 @@ const HowToUsePage = () => {
                                 <h2 className="m-0 text-3xl font-bold leading-tight text-[#0B1C47] md:text-[44px]">Interaction <Gold>& Security</Gold></h2>
                             </div>
                             <p className="m-0 mt-[1.25rem] text-base leading-relaxed text-[#2B3A55] md:text-lg">
-                                Connect with your audience while maintaining complete privacy. Sing Along gives you tools to manage who joins and how they interact.
+                                Connect with your audience while maintaining complete privacy. SingAlong Connect gives you tools to manage who joins and how they interact.
                             </p>
                             <div className="mt-[1.5rem] space-y-5">
                                 {[

@@ -6,8 +6,8 @@ const columns = [
   {
     title: 'Account',
     links: [
-      { label: 'Profile', href: '/dashboard/account' },
-      { label: 'My Meetings', href: '/dashboard/meetings' },
+      { label: 'Profile', href: '/dashboard/settings' },
+      { label: 'My Meetings', href: '/dashboard/upcoming' },
       { label: 'Recordings', href: '/dashboard/recordings' },
     ],
   },
@@ -29,6 +29,10 @@ const bottomLinks = [
   { label: 'Security Center', icon: Shield, href: '/policy' },
 ]
 
+// Store badges render only once real listing URLs are configured.
+const APP_STORE_URL = process.env.NEXT_PUBLIC_APP_STORE_URL || ''
+const PLAY_STORE_URL = process.env.NEXT_PUBLIC_PLAY_STORE_URL || ''
+
 const HomeFooter = () => (
   // Self-contained (own font scope + gradient defs) so any page can drop it in.
   <footer className={`home-v2 ${homeFont.variable} relative text-white`}>
@@ -40,7 +44,7 @@ const HomeFooter = () => (
     </svg>
 
     <div className="bg-[#0B1C40]">
-    <div className="mx-auto max-w-[1440px] px-[1rem] pb-[1.5rem] pt-[1.5rem] md:px-16 md:pt-8">
+    <div className="mx-auto max-w-[1440px] px-[1rem] pb-[5.5rem] pt-[1.5rem] sm:pb-[6rem] md:px-16 md:pt-8 lg:pb-[1.5rem] lg:pr-[6.5rem]">
       <div className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-[minmax(480px,1.5fr)_auto_1fr_1fr_1fr] lg:gap-12">
         <div className="sm:col-span-2 lg:col-span-1">
           <BrandLogo dark tagline={['Hallelujah Gospel Global']} />
@@ -69,17 +73,23 @@ const HomeFooter = () => (
           </div>
         ))}
 
-        <div>
-          <h4 className="!m-0 !mb-[1rem] text-xl font-semibold !text-white">Our Apps</h4>
-          <div className="flex flex-col gap-3">
-            <a href="#" aria-label="Download on the App Store">
-              <img src="/images/app-store-badge.png" alt="Download on the App Store" className="h-[52px] w-auto rounded-lg border border-white/30" />
-            </a>
-            <a href="#" aria-label="Get it on Google Play">
-              <img src="/images/google-play-badge.png" alt="Get it on Google Play" className="h-[52px] w-auto rounded-lg border border-white/30" />
-            </a>
+        {(APP_STORE_URL || PLAY_STORE_URL) ? (
+          <div>
+            <h4 className="!m-0 !mb-[1rem] text-xl font-semibold !text-white">Our Apps</h4>
+            <div className="flex flex-col gap-3">
+              {APP_STORE_URL && (
+                <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer" aria-label="Download on the App Store">
+                  <img src="/images/app-store-badge.png" alt="Download on the App Store" className="h-[52px] w-auto rounded-lg border border-white/30" />
+                </a>
+              )}
+              {PLAY_STORE_URL && (
+                <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer" aria-label="Get it on Google Play">
+                  <img src="/images/google-play-badge.png" alt="Get it on Google Play" className="h-[52px] w-auto rounded-lg border border-white/30" />
+                </a>
+              )}
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
 
       <div className="!mt-[2.5rem] border-t border-white/20 pt-[1.5rem]">

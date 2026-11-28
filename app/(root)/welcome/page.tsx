@@ -69,6 +69,14 @@ const WelcomePage = () => {
     if (card) setName(card.defaultName(user?.firstName));
   }, [selected, user?.firstName, touchedName]);
 
+  // Signed-out visitors can't create a workspace — send them to sign in and
+  // bring them back here afterwards.
+  useEffect(() => {
+    if (isLoaded && !user) {
+      router.replace(`/sign-in?redirect_url=${encodeURIComponent(isAddingAnother ? '/welcome?new=1' : '/welcome')}`);
+    }
+  }, [isLoaded, user, router, isAddingAnother]);
+
   // If they already have workspaces, kick them to the dashboard — Welcome is for first-timers.
   // Skip when `?new=1` so the switcher's "New workspace" entry can reuse this page.
   useEffect(() => {
@@ -85,7 +93,6 @@ const WelcomePage = () => {
     setCreating(true);
     try {
       const res = await axios.post('/api/v1/workspace', {
-        user_id: user.id,
         name: name.trim(),
         mode: selected,
       });
@@ -120,7 +127,7 @@ const WelcomePage = () => {
     }
   };
 
-  if (!isLoaded || loading) return <Loader />;
+  if (!isLoaded || loading || !user) return <Loader />;
 
   return (
     <div className={`welcome-page home-v2 ${homeFont.variable}`}>
@@ -196,13 +203,21 @@ const WelcomePage = () => {
               if (!user?.id) return;
               setCreating(true);
               try {
-                await axios.post('/api/v1/workspace/ensure-default', {
-                  user_id: user.id,
+                const res = await axios.post('/api/v1/workspace/ensure-default', {
                   firstName: user.firstName || null,
                   mode: selected,
                 });
+                if (!res.data?.success) throw new Error(res.data?.message || 'Could not set up your space');
+                const newId = res.data?.workspace?._id;
+                if (newId) setActive(newId);
                 await refresh();
                 router.replace('/dashboard');
+              } catch (e: any) {
+                toast({
+                  title: 'Could not set up your space',
+                  description: e?.response?.data?.message || e?.message || 'Please try again.',
+                  variant: 'destructive',
+                });
               } finally {
                 setCreating(false);
               }

@@ -3,99 +3,88 @@ import { CreditCard, Lock, ShieldCheck } from 'lucide-react'
 import { Gold, IconTile, Swoosh } from '@/components/home/HomeShared'
 import { PageHero, SitePage, cardCls, containerCls, sectionCls } from '@/components/home/SitePage'
 import { useToast } from '@/components/ui/use-toast'
+import { formatCardNumber, formatCvv, formatExpiry, validateCardFields } from '@/components/payment/cardValidation'
 import { planslist } from '@/constants'
 import { useUser } from '@clerk/nextjs'
 import axios from 'axios'
 import { useRouter } from 'next/navigation';
 import React, { useState } from 'react'
 
-interface props 
-{
+interface CheckoutPageProps {
   searchParams: {
     plan?: string
+    billing?: string
   }
 }
 
-const page = ({searchParams}:props) => {
-  const planKey = searchParams?.plan || '';
-  const currentPlan = planslist[planKey];
+type Billing = 'monthly' | 'yearly'
 
-  const [cardNumber,setCardNumber] = useState('');
-  const [expire,setExpire] = useState('');
-  const [cvv,setCvv] = useState('');
+const CheckoutPage = ({ searchParams }: CheckoutPageProps) => {
+  const planKey = searchParams?.plan || '';
+  const plan = planslist[planKey];
+  // Only self-serve plans can be bought here (Enterprise is "Contact Sales").
+  const currentPlan = plan && !plan.hidden && plan.price > 0 && planKey !== 'enterprise' ? plan : undefined;
+
+  const [billing, setBilling] = useState<Billing>(
+    searchParams?.billing === 'yearly' && currentPlan?.yearlyPrice ? 'yearly' : 'monthly'
+  );
+  const [cardNumber, setCardNumber] = useState('');
+  const [expire, setExpire] = useState('');
+  const [cvv, setCvv] = useState('');
   const [loading, setLoading] = useState(false);
-  const {user} = useUser();
-  const {toast} = useToast();
+  const { user } = useUser();
+  const { toast } = useToast();
   const router = useRouter()
 
-
-  const handleCardNumberChange = (e:React.ChangeEvent<HTMLInputElement>) => {
-    const input = e.target.value.replace(/\D/g, ''); // Remove all non-digit characters
-    const formattedCardNumber = input.replace(/(\d{4})(?=\d)/g, '$1-'); // Add hyphen every 4 digits
-    setCardNumber(formattedCardNumber.slice(0, 19)); // Limit to 19 characters (16 digits + 3 hyphens)
-  };
-
-  const handleExpiryDateChange = (e:React.ChangeEvent<HTMLInputElement>) => {
-    const input = e.target.value.replace(/\D/g, ''); // Remove all non-digit characters
-    const formattedExpiryDate = input.replace(/(\d{2})(?=\d)/, '$1/'); // Add slash after 2 digits
-    setExpire(formattedExpiryDate.slice(0, 5)); // Limit to 5 characters (MM/YY)
-  };
-
- 
+  const total = currentPlan
+    ? (billing === 'yearly' && currentPlan.yearlyPrice ? currentPlan.yearlyPrice : currentPlan.price)
+    : 0;
+  const periodLabel = billing === 'yearly' ? 'year' : 'month';
 
   const handlePayment = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (loading) return;
+
+    if (!currentPlan) {
+      toast({ title: 'Please select a plan.' });
+      return;
+    }
+    if (!user) {
+      toast({ title: 'Please sign in first.' });
+      return;
+    }
+    const { card, error } = validateCardFields(cardNumber, expire, cvv);
+    if (!card) {
+      toast({ title: error || 'Please check your card details.' });
+      return;
+    }
+
+    setLoading(true);
     try {
-      e.preventDefault();
-      setLoading(true)
-      if(!searchParams.plan){
-        toast({
-          title: 'please select plan.'
-        })
-        return
-      }
-      
-      if(!user){
-        toast({
-          title: 'please login first.'
-        })
-        return
-      }
-
-      if(!cardNumber || !cvv || !expire){
-        toast({
-          title: 'please fill all fields.'
-        })
-        return
-      }
-
-      const res = await axios.post(`/api/v1/payment`,{
-        cardNumber: cardNumber.replaceAll('-',''),
-        expiryMonth: expire.split('/')[0],
-        expiryYear: expire.split('/')[1],
-        cvv: cvv,
-        amount: currentPlan?.price || 0,
-        email: user?.primaryEmailAddress?.emailAddress,
-        firstName: `${user?.firstName || ''} ${user?.lastName || ''}`,
-        user_id: user.id,
+      // Price and the account to upgrade are decided server-side from the
+      // plan key and the signed-in session.
+      const res = await axios.post(`/api/v1/payment`, {
+        cardNumber: card.number,
+        expiryMonth: card.expiryMonth,
+        expiryYear: card.expiryYear,
+        cvv: card.cvv,
         plan: planKey,
-      
-      },{
-        headers: {
-          'Content-Type': 'application/json'
-        }
+        billing,
+      }, {
+        headers: { 'Content-Type': 'application/json' },
       });
-      setLoading(false);
 
-      if(res.data.success){
-        router.push(`/success?session_id=${res.data.transactionId}`);
+      if (res.data?.success) {
+        router.push(`/success?type=plan&receipt=${encodeURIComponent(res.data.receipt || '')}`);
+        return;
       }
-      
-    } catch (error : any) {
-      setLoading(false)
+      toast({ title: res.data?.message || 'Payment failed. Please try again.' });
+    } catch (error: any) {
       toast({
-        title: error?.response?.data?.message
+        title: error?.response?.data?.message || 'Payment failed. Please try again.',
       });
-      console.log(error.message);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -114,22 +103,49 @@ const page = ({searchParams}:props) => {
         <Swoosh corner="br" />
         <div className={containerCls}>
           <div className="mx-auto grid max-w-[1050px] grid-cols-1 items-start gap-[1.5rem] lg:grid-cols-[1.25fr_1fr]">
-            <form onSubmit={handlePayment} className={`${cardCls} space-y-5 p-[1.5rem] md:p-[2rem]`}>
+            <form onSubmit={handlePayment} className={`${cardCls} space-y-5 p-[1.5rem] md:p-[2rem]`} noValidate>
               <div className="flex items-center gap-[0.75rem] border-b border-[#E2EAF6] pb-[1rem]">
                 <IconTile size="sm"><CreditCard size={20} /></IconTile>
                 <h3 className="m-0 text-xl font-bold text-[#0B1C47]">Payment Details</h3>
               </div>
+
+              {currentPlan?.yearlyPrice ? (
+                <div>
+                  <span className={labelCls}>Billing</span>
+                  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Billing period">
+                    {(['monthly', 'yearly'] as const).map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        role="radio"
+                        aria-checked={billing === b}
+                        onClick={() => setBilling(b)}
+                        className={`rounded-full px-[0.75rem] py-[0.625rem] text-sm font-semibold transition ${billing === b
+                          ? 'home-gold-btn'
+                          : 'border-2 border-[#D5E1F2] bg-white text-[#0B1C47] hover:border-[#F2B035]'
+                          }`}
+                      >
+                        {b === 'monthly'
+                          ? `Monthly · $${currentPlan.price}/mo`
+                          : `Yearly · $${currentPlan.yearlyPrice}/yr`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               <div>
                 <label htmlFor="card-number-input" className={labelCls}>Card Number*</label>
                 <input
                   type="text"
                   id="card-number-input"
+                  inputMode="numeric"
+                  autoComplete="cc-number"
                   className={fieldCls}
                   placeholder="xxxx-xxxx-xxxx-xxxx"
                   required
                   value={cardNumber}
-                  onChange={handleCardNumberChange}
+                  onChange={(e) => setCardNumber(formatCardNumber(e.target.value))}
                 />
               </div>
 
@@ -142,35 +158,41 @@ const page = ({searchParams}:props) => {
                   <input
                     id="card-expiration-input"
                     type="text"
+                    inputMode="numeric"
+                    autoComplete="cc-exp"
                     className={fieldCls}
                     placeholder="MM/YY"
                     required
+                    pattern="(0[1-9]|1[0-2])/[0-9]{2}"
                     value={expire}
-                    onChange={handleExpiryDateChange}
+                    onChange={(e) => setExpire(formatExpiry(e.target.value))}
                   />
                 </div>
                 <div>
                   <label htmlFor="cvv-input" className={labelCls}>CVV*</label>
                   <input
-                    type="number"
+                    type="text"
                     id="cvv-input"
+                    inputMode="numeric"
+                    autoComplete="cc-csc"
+                    pattern="[0-9]{3,4}"
+                    maxLength={4}
                     className={fieldCls}
                     placeholder="•••"
                     required
                     value={cvv}
-                    onChange={(e) => setCvv(e.target.value)}
-                    maxLength={3}
+                    onChange={(e) => setCvv(formatCvv(e.target.value))}
                   />
                 </div>
               </div>
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !currentPlan}
                 className="home-gold-btn flex w-full items-center justify-center gap-[0.75rem] rounded-full py-[0.875rem] text-lg font-semibold disabled:opacity-70"
               >
                 <Lock size={20} />
-                {loading ? 'Processing...' : `Pay $${currentPlan?.price || 0}.00 Now`}
+                {loading ? 'Processing...' : `Pay $${total}.00 Now`}
               </button>
 
               <div className="rounded-2xl border border-[#F4D08A] bg-gradient-to-b from-[#FFFBF1] to-white p-[1rem]">
@@ -202,25 +224,24 @@ const page = ({searchParams}:props) => {
                     <span className="text-[#5B6880]">Selected Plan</span>
                     <span className="font-semibold uppercase text-[#0B1C47]">{currentPlan?.title || 'None'}</span>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#5B6880]">Base Price</span>
-                    <span className="font-medium text-[#0B1C47]">${(currentPlan?.price || 0) + (currentPlan?.saving || 0)}.00</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#5B6880]">Savings</span>
-                    <span className="font-medium text-emerald-600">-${currentPlan?.saving || 0}.00</span>
-                  </div>
+                  {currentPlan && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#5B6880]">Billing</span>
+                      <span className="font-medium text-[#0B1C47]">{billing === 'yearly' ? 'Yearly' : 'Monthly'}</span>
+                    </div>
+                  )}
                   <div className="mt-[0.5rem] flex items-center justify-between border-t border-[#E2EAF6] pt-[1rem]">
                     <span className="text-xl font-bold text-[#0B1C47]">Total</span>
-                    <span className="home-gold-text text-3xl font-extrabold">${currentPlan?.price || 0}.00</span>
+                    <span className="home-gold-text text-3xl font-extrabold">
+                      ${total}.00{currentPlan && <span className="text-base font-semibold">/{periodLabel}</span>}
+                    </span>
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center justify-center gap-6">
-                <img className="logo-brand h-8 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/paypal.svg" alt="paypal" />
-                <img className="logo-brand h-8 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/visa.svg" alt="visa" />
-                <img className="logo-brand h-8 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/mastercard.svg" alt="mastercard" />
+                <img className="logo-brand h-8 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/visa.svg" alt="Visa" />
+                <img className="logo-brand h-8 w-auto" src="https://flowbite.s3.amazonaws.com/blocks/e-commerce/brand-logos/mastercard.svg" alt="Mastercard" />
               </div>
             </div>
           </div>
@@ -230,4 +251,4 @@ const page = ({searchParams}:props) => {
   )
 }
 
-export default page
+export default CheckoutPage

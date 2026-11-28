@@ -80,7 +80,7 @@ export const IconTile = ({ children, size = 'md' }: { children: React.ReactNode;
 // Emblem + "SING ALONG® CONNECT" wordmark used in the header and footer.
 export const BrandLogo = ({ dark = false, tagline }: { dark?: boolean; tagline: string[] }) => (
   <a href="/" className="flex shrink-0 items-center gap-3">
-    <img src="/images/home/emblem.png" alt="Sing Along Connect" className="h-11 w-11 sm:h-14 sm:w-14 md:h-[62px] md:w-[62px] 2xl:h-[74px] 2xl:w-[74px] object-contain drop-shadow" />
+    <img src="/images/home/emblem.png" alt="SingAlong Connect" className="h-11 w-11 sm:h-14 sm:w-14 md:h-[62px] md:w-[62px] 2xl:h-[74px] 2xl:w-[74px] object-contain drop-shadow" />
     <span className="flex flex-col leading-none">
       <span className="flex items-start gap-1 whitespace-nowrap text-[16px] font-extrabold sm:text-[20px] md:text-[24px] 2xl:text-[30px]">
         <span className="bg-gradient-to-b from-[#FF6A1A] to-[#D9280F] bg-clip-text text-transparent">SING ALONG</span>

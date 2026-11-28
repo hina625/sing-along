@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/connnectDB";
-import roomModel from "@/lib/roomModel";
+import roomModel, { roomLifecycle } from "@/lib/roomModel";
 import { clerkClient } from "@clerk/nextjs/server";
 
 /**
  * Public meeting metadata for the guest/join landing page.
  * GET ?room_id=...
  *
- * Returns: { exists, title, hostFirstName, scheduleTime, isScheduledForFuture, hasEnded, status }
+ * Returns: { exists, title, hostFirstName, scheduleTime, startTime, endTime,
+ *            isScheduledForFuture, hasEnded, isLive, visibility, mode }
+ *
+ *   hasEnded — host ended it ("End for everyone"), it auto-ended for
+ *              inactivity, or its time window passed.
+ *   isLive   — actually started (someone is/was in it) and not ended; a
+ *              scheduled meeting nobody joined is never live.
+ *   endTime  — effective end of the meeting window.
  *
  * Intentionally does not leak host user_id, email, or full name.
  */
@@ -34,15 +41,9 @@ export async function GET(req) {
             /* ignore */
         }
 
-        // Status derivation.
-        const now = new Date();
         const start = room.start_time ? new Date(room.start_time) : null;
-        const end = room.end_time ? new Date(room.end_time) : null;
         const scheduleTime = room.scheduleTime ? new Date(room.scheduleTime) : null;
-
-        const isScheduledForFuture = !!(room.isSchedule && scheduleTime && scheduleTime > now);
-        const hasEnded = !!(end && !isNaN(end.getTime()) && end < now);
-        const isLive = !isScheduledForFuture && !hasEnded;
+        const { isScheduledForFuture, hasEnded, isLive, effectiveEnd } = roomLifecycle(room);
 
         return NextResponse.json({
             success: true,
@@ -50,8 +51,8 @@ export async function GET(req) {
             title: room.description || null,
             hostFirstName,
             scheduleTime: scheduleTime ? scheduleTime.toISOString() : null,
-            startTime: start ? start.toISOString() : null,
-            endTime: end ? end.toISOString() : null,
+            startTime: start && !isNaN(start.getTime()) ? start.toISOString() : null,
+            endTime: effectiveEnd ? effectiveEnd.toISOString() : null,
             isScheduledForFuture,
             hasEnded,
             isLive,
@@ -60,6 +61,6 @@ export async function GET(req) {
         }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/meeting-info error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Could not load meeting info' }, { status: 500 });
     }
 }

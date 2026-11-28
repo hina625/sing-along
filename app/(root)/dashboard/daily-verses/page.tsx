@@ -48,7 +48,7 @@ const DailyVersesPage = () => {
     setLoading(true);
     try {
       const res = await axios.get('/api/v1/workspace/daily-verses', {
-        params: { workspace_id: activeWorkspace._id, user_id: user.id },
+        params: { workspace_id: activeWorkspace._id },
       });
       if (res.data?.success) {
         setVerses(res.data.verses || []);
@@ -131,7 +131,7 @@ const DailyVersesPage = () => {
     if (!confirm('Remove this verse from the rotation?')) return;
     try {
       const res = await axios.delete('/api/v1/workspace/daily-verses', {
-        params: { id, workspace_id: activeWorkspace._id, user_id: user.id },
+        params: { id, workspace_id: activeWorkspace._id },
       });
       if (res.data?.success) {
         setVerses((cur) => cur.filter((v) => v._id !== id));

@@ -27,6 +27,9 @@ export async function GET(req) {
         const ref = (searchParams.get('ref') || '').trim();
         const translation = (searchParams.get('translation') || 'kjv').toLowerCase();
 
+        if (ref.length > 100) {
+            return NextResponse.json({ success: false, message: 'Reference too long' }, { status: 400 });
+        }
         if (!ref) {
             return NextResponse.json({ success: false, message: 'ref is required (e.g. "John 3:16")' }, { status: 400 });
         }
@@ -37,6 +40,9 @@ export async function GET(req) {
         const key = `${translation}::${ref.toLowerCase()}`;
         const cached = cache.get(key);
         if (cached && Date.now() - cached.fetchedAt < TTL_MS) {
+            // LRU: re-insert so recently used keys are evicted last.
+            cache.delete(key);
+            cache.set(key, cached);
             return NextResponse.json({ success: true, cached: true, ...cached.payload }, { status: 200 });
         }
 
@@ -45,8 +51,7 @@ export async function GET(req) {
 
         if (!upstream.ok) {
             // bible-api.com returns 404 with JSON error body for missing references.
-            const text = await upstream.text();
-            return NextResponse.json({ success: false, message: text || 'Verse not found' }, { status: upstream.status });
+            return NextResponse.json({ success: false, message: upstream.status === 404 ? 'Verse not found' : 'Bible lookup failed' }, { status: upstream.status === 404 ? 404 : 502 });
         }
 
         const data = await upstream.json();
@@ -66,16 +71,17 @@ export async function GET(req) {
                 : [],
         };
 
+        cache.delete(key);
         cache.set(key, { fetchedAt: Date.now(), payload });
         // Bound the cache so a misbehaving caller can't OOM us.
-        if (cache.size > 500) {
-            const firstKey = cache.keys().next().value;
-            cache.delete(firstKey);
+        while (cache.size > 500) {
+            const oldestKey = cache.keys().next().value;
+            cache.delete(oldestKey);
         }
 
         return NextResponse.json({ success: true, cached: false, ...payload }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/bible/verse error:', error);
-        return NextResponse.json({ success: false, message: error?.message || 'Bible lookup failed' }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Bible lookup failed' }, { status: 500 });
     }
 }

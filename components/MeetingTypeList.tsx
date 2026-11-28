@@ -107,8 +107,9 @@ const MeetingTypeList = () => {
 
   async function getRooms() {
     try {
-      const res = await axios.get(`/api/v1/get-rooms?user_id=${user?.id}`);
-      setMeetings(res.data.rooms)
+      if (!user?.id) return;
+      const res = await axios.get(`/api/v1/get-rooms`);
+      setMeetings(res.data?.rooms || [])
     } catch (error) {
       console.log(error)
     }
@@ -123,6 +124,16 @@ const MeetingTypeList = () => {
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (file && !/^image\/(png|jpe?g|gif|webp)$/i.test(file.type)) {
+      toast({ title: 'Please choose a PNG, JPG, GIF or WebP image' });
+      e.target.value = '';
+      return;
+    }
+    if (file && file.size > 5 * 1024 * 1024) {
+      toast({ title: 'Image must be 5 MB or smaller' });
+      e.target.value = '';
+      return;
+    }
     if(file){
       const reader = new FileReader();
       reader.onload = () => {
@@ -159,44 +170,37 @@ const MeetingTypeList = () => {
         return;
       }
       const id = crypto.randomUUID();
-      let end_time;
-      if(subscription == 'starter'){
-        end_time = new Date(Date.now() + 1 * 60 * 60 * 1000).toUTCString()
-      }else if(subscription == 'plus'){
-        end_time = new Date(Date.now() + 2 * 60 * 60 * 1000).toUTCString()
-        // end_time = new Date(Date.now() +  7 * 60 * 1000).toUTCString()
-      }else{
-        end_time = new Date(Date.now() +  planslist['free'].min * 60 * 1000).toUTCString()
-      }
-      // isSchedule,description,scheduleTime
+      // Start/end times and the plan length (planslist[plan].min) are set by
+      // the server; the creator is the signed-in session user.
       let res;
       if(meetingState === 'isScheduleMeeting'){
-
-        res = await axios.post('/api/v1/create-room',{user_id: user?.id, workspaceId: activeWorkspace?._id || null, room_id: id, user_plan: subscription,start_time: new Date().toUTCString(),end_time,isSchedule:true,description:description,scheduleTime:values.dateTime,status,image,passcodeEnabled: !!passcode.trim(),passcode: passcode.trim() || undefined});
+        res = await axios.post('/api/v1/create-room',{workspaceId: activeWorkspace?._id || null, room_id: id, isSchedule:true,description:description,scheduleTime:values.dateTime,status,image,passcodeEnabled: !!passcode.trim(),passcode: passcode.trim() || undefined});
       }else{
-
-         res = await axios.post('/api/v1/create-room',{user_id: user?.id, workspaceId: activeWorkspace?._id || null, room_id: id, user_plan: subscription,start_time: new Date().toUTCString(),end_time,status:'private'});
+        res = await axios.post('/api/v1/create-room',{workspaceId: activeWorkspace?._id || null, room_id: id, status:'private'});
       }
       setId(id)
-      if(res?.data.success){
-        // router.push(`/meeting/${id}`);
-        router.push(`/dashboard/beforemeet/${id}`);
+      if (!res?.data?.success) {
+        throw new Error(res?.data?.message || 'Failed to create Meeting');
       }
       toast({
         title: 'Meeting Created',
       });
       setMeetingState(undefined);
+      router.push(`/dashboard/beforemeet/${id}`);
     } catch (error: any) {
       console.error(error);
       // Surface server's plan-cap message when 402 (or any structured error).
       const serverMsg = error?.response?.data?.message;
-      toast({ title: serverMsg || 'Failed to create Meeting' });
+      toast({ title: serverMsg || error?.message || 'Failed to create Meeting' });
     }
   };
 
   if ( !user) return <Loader />;
 
-  const meetingLink = `${process.env.NEXT_PUBLIC_BASE_URL}/dashboard/beforemeet/${id}`;
+  // Rendered client-side only (after the Clerk user loads), so the current
+  // origin is available; fall back to the configured base URL.
+  const linkOrigin = (typeof window !== 'undefined' ? window.location.origin : '') || process.env.NEXT_PUBLIC_BASE_URL || '';
+  const meetingLink = `${linkOrigin}/dashboard/beforemeet/${id}`;
 
   // Mode-aware copy: business → team meetings, community → blended "gathering"
   // wording, worship/hybrid → neutral default (no religion-specific phrasing).

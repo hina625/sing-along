@@ -13,6 +13,21 @@ const contactInfo = [
   { icon: Headphones, text: 'Priority Digital Support' },
 ]
 
+const CONTACT_EMAIL = 'info@hgsingalong.com'
+
+// There is no contact-form backend yet (the old form posted to a local Laravel
+// URL, http://localhost/hgsingalong/contact-us). Until an API route exists, the
+// form composes the message in the visitor's mail app, addressed to us.
+const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  e.preventDefault()
+  const data = new FormData(e.currentTarget)
+  const get = (k: string) => String(data.get(k) || '').trim()
+  const topic = new URLSearchParams(window.location.search).get('subject')
+  const subject = `${topic === 'enterprise' ? 'Enterprise plan enquiry' : 'Website enquiry'} from ${get('name')}`
+  const body = `Name: ${get('name')}\nEmail: ${get('email')}\nCountry: ${get('country')}\n\n${get('message')}`
+  window.location.href = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+}
+
 const ContactUsPage = () => {
   return (
     <SitePage>
@@ -40,33 +55,29 @@ const ContactUsPage = () => {
             </div>
 
             <div className={`${cardCls} p-[1.5rem] md:p-[2.5rem]`}>
-              <form method="post" action="http://localhost/hgsingalong/contact-us" className="space-y-5">
-                <input
-                  type="hidden"
-                  name="_token"
-                  defaultValue="sPNoaGFatpeqYOkOhC0B0xvqouxAeQO6SHDjG7MW"
-                />
+              <form onSubmit={handleSubmit} className="space-y-5">
 
                 <div className="grid grid-cols-1 gap-[1.25rem] md:grid-cols-2">
                   <div>
-                    <label className={labelCls}>Full Name</label>
-                    <input className={fieldCls} type="text" placeholder="Enter your full name" name="name" required minLength={3} />
+                    <label htmlFor="contact-name" className={labelCls}>Full Name</label>
+                    <input className={fieldCls} type="text" placeholder="Enter your full name" id="contact-name" name="name" required minLength={3} />
                   </div>
                   <div>
-                    <label className={labelCls}>Email Address</label>
-                    <input className={fieldCls} type="email" placeholder="example@gmail.com" name="email" required minLength={10} />
+                    <label htmlFor="contact-email" className={labelCls}>Email Address</label>
+                    <input className={fieldCls} type="email" placeholder="example@gmail.com" id="contact-email" name="email" required minLength={10} />
                   </div>
                 </div>
 
                 <div>
-                  <label className={labelCls}>Your Country</label>
-                  <input className={fieldCls} name="country" type="text" placeholder="Enter your country" required minLength={2} />
+                  <label htmlFor="contact-country" className={labelCls}>Your Country</label>
+                  <input className={fieldCls} id="contact-country" name="country" type="text" placeholder="Enter your country" required minLength={2} />
                 </div>
 
                 <div>
-                  <label className={labelCls}>Message</label>
+                  <label htmlFor="contact-message" className={labelCls}>Message</label>
                   <textarea
                     className={`${fieldCls} min-h-[160px] resize-none`}
+                    id="contact-message"
                     name="message"
                     placeholder="How can we help you today?"
                     rows={5}

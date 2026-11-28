@@ -42,7 +42,7 @@ export interface IRoomDetails {
   end_time: string;
   room_id: string;
   start_time: string;
-  user_id: string;
+  user_id?: string; // only returned to the host
   user_plan: string;
   __v: number;
   _id: string;
@@ -106,17 +106,26 @@ const MeetingPage = ({ params }: PropsType) => {
 
   const router = useRouter();
 
+  // Host-ness is decided by the server from the Clerk session (create-room GET
+  // never exposes the creator id to non-hosts).
+  const [isHostOfThisRoom, setIsHostOfThisRoom] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [restarting, setRestarting] = useState(false);
+
   useEffect(() => {
+    if (!isLoaded) return;
     let cancelled = false;
     const load = async () => {
       try {
         setInfoLoading(true);
+        const id = encodeURIComponent(params.id);
         const [det, meta] = await Promise.all([
-          axios.get(`/api/v1/create-room?room_id=${params.id}`),
-          axios.get(`/api/v1/meeting-info?room_id=${params.id}`),
+          axios.get(`/api/v1/create-room?room_id=${id}`),
+          axios.get(`/api/v1/meeting-info?room_id=${id}`),
         ]);
         if (cancelled) return;
-        setRoomDetails(det.data?.room);
+        setRoomDetails(det.data?.room || undefined);
+        setIsHostOfThisRoom(!!det.data?.isHost);
         if (meta.data?.success) setInfo(meta.data as MeetingInfo);
       } catch (err) {
         console.error('Failed to load meeting info', err);
@@ -126,14 +135,28 @@ const MeetingPage = ({ params }: PropsType) => {
     };
     load();
     return () => { cancelled = true; };
-  }, [params.id]);
+  }, [params.id, isLoaded, user?.id, reloadKey]);
+
+  // Host only: start (or restart) an ended / not-yet-started meeting.
+  const restartMeeting = async () => {
+    if (restarting) return;
+    setRestarting(true);
+    setJoinError(null);
+    try {
+      await axios.put(`/api/v1/create-room?room_id=${encodeURIComponent(params.id)}`, { action: 'start' });
+      setReloadKey((k) => k + 1);
+    } catch (e: any) {
+      setJoinError(e?.response?.data?.message || 'Could not start the meeting. Please try again.');
+    } finally {
+      setRestarting(false);
+    }
+  };
 
   const identity = useMemo(() => {
     if (user) return signedInName.trim() || user.fullName || user.username || `User-${user.id.slice(-4)}`;
     return guestName.trim();
   }, [user, signedInName, guestName]);
 
-  const isHostOfThisRoom = !!(user?.id && roomDetails?.user_id && user.id === roomDetails.user_id);
   // The host bypasses the passcode; everyone else must enter it when set.
   const needsPasscode = !!roomDetails?.passcodeEnabled && !isHostOfThisRoom;
 
@@ -166,27 +189,37 @@ const MeetingPage = ({ params }: PropsType) => {
     setJoining(true);
     setJoinError(null);
     try {
+      // Breakout child rooms prove admission to the parent with the admit key
+      // we were given there (signed-in users are also recognised server-side).
+      let parentKey: string | undefined;
+      try {
+        const parent = new URLSearchParams(window.location.search).get('parent');
+        if (parent) parentKey = sessionStorage.getItem(`sa-admit:${parent}`) || undefined;
+      } catch { /* storage unavailable */ }
+      // Identity comes from the Clerk session cookie, never from the body.
       const res = await fetch('/api/v1/waiting-room', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           room_id: params.id,
           displayName,
-          userId: user?.id || null,
           passcode: passcode.trim() || undefined,
+          parentKey,
         }),
       });
       const data = await res.json();
       if (!data?.success || !data?.key) {
-        // Surface passcode problems inline so the user can correct and retry.
-        if (data?.code === 'passcode_required' || data?.code === 'passcode_invalid') {
-          setJoinError(data?.message || 'Incorrect passcode.');
+        // Surface passcode / ended / rate-limit problems inline so the user
+        // can correct and retry.
+        if (data?.message && res.status < 500) {
+          setJoinError(data.message);
           setWaitState('idle');
           return;
         }
         throw new Error(data?.message || 'Could not request entry');
       }
       setAdmitKey(data.key);
+      try { sessionStorage.setItem(`sa-admit:${params.id}`, data.key); } catch { /* ignore */ }
       setWaitState(data.status === 'admitted' ? 'admitted' : 'waiting');
     } catch (err) {
       console.error('knock failed', err);
@@ -222,7 +255,9 @@ const MeetingPage = ({ params }: PropsType) => {
           admitKey={admitKey || undefined}
           onDisconnected={() => router.push('/?show_feedback=1')}
         />
-        {roomDetails?.end_time && <CountdownTimer endTime={roomDetails.end_time} />}
+        {(info?.endTime || roomDetails?.end_time) && (
+          <CountdownTimer endTime={(info?.endTime || roomDetails?.end_time) as string} />
+        )}
       </div>
     );
   }
@@ -249,7 +284,7 @@ const MeetingPage = ({ params }: PropsType) => {
           <h1 className="join-card-title">
             {info?.title || (info?.hostFirstName
               ? `${info.hostFirstName}'s meeting room`
-              : 'Singalong Meeting')}
+              : 'SingAlong Connect Meeting')}
           </h1>
           {info?.hostFirstName && (
             <p className="join-card-host">
@@ -279,14 +314,28 @@ const MeetingPage = ({ params }: PropsType) => {
             <AlertTriangle size={28} className="text-[#F57C00]" />
             <h3>Worship room not found</h3>
             <p>The link may be invalid or the service has been removed.</p>
+            <button type="button" className="hero-quick-link hero-quick-link-gold mt-2" onClick={() => router.push(user ? '/dashboard' : '/')}>
+              {user ? 'Go to dashboard' : 'Go to home page'}
+            </button>
           </div>
         ) : info.hasEnded ? (
           <div className="join-state-error">
             <Clock size={28} className="text-white/60" />
             <h3>This service has ended</h3>
             <p>If a recording was made, it will appear in your dashboard.</p>
-            <button type="button" className="hero-quick-link hero-quick-link-gold mt-2" onClick={() => router.push('/dashboard')}>
-              Go to dashboard
+            {isHostOfThisRoom && (
+              <button
+                type="button"
+                className="hero-start-worship mt-2"
+                onClick={restartMeeting}
+                disabled={restarting}
+              >
+                <Mic2 size={20} />{restarting ? 'Starting…' : 'Start the meeting again'}
+              </button>
+            )}
+            {joinError && <p className="join-passcode-error">{joinError}</p>}
+            <button type="button" className="hero-quick-link hero-quick-link-gold mt-2" onClick={() => router.push(user ? '/dashboard' : '/')}>
+              {user ? 'Go to dashboard' : 'Go to home page'}
             </button>
           </div>
         ) : waitState === 'waiting' ? (
@@ -360,7 +409,7 @@ const MeetingPage = ({ params }: PropsType) => {
                 setGuestName={setGuestName}
                 onSubmit={handleGuestJoin}
                 joining={joining}
-                onSignIn={() => router.push(`/sign-in?redirect_url=${typeof window !== 'undefined' ? window.location.href : ''}`)}
+                onSignIn={() => router.push(`/sign-in?redirect_url=${encodeURIComponent(typeof window !== 'undefined' ? window.location.href : '')}`)}
                 needsPasscode={needsPasscode}
                 passcode={passcode}
                 setPasscode={(v) => { setPasscode(v); setJoinError(null); }}
@@ -413,12 +462,16 @@ const MeetingPage = ({ params }: PropsType) => {
             setGuestName={setGuestName}
             onSubmit={handleGuestJoin}
             joining={joining}
-            onSignIn={() => router.push(`/sign-in?redirect_url=${typeof window !== 'undefined' ? window.location.href : ''}`)}
+            onSignIn={() => router.push(`/sign-in?redirect_url=${encodeURIComponent(typeof window !== 'undefined' ? window.location.href : '')}`)}
             needsPasscode={needsPasscode}
             passcode={passcode}
             setPasscode={(v) => { setPasscode(v); setJoinError(null); }}
             joinError={joinError}
           />
+        )}
+        {/* Errors that aren't about the passcode (passcode errors render under its field). */}
+        {joinError && !needsPasscode && info?.exists && !info.hasEnded && (
+          <p className="join-passcode-error mt-2 text-center" role="alert">{joinError}</p>
         )}
       </div>
     </div>

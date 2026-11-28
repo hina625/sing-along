@@ -1,40 +1,67 @@
 import { NextResponse } from 'next/server';
-import { APIContracts, APIControllers,Constants as SDKConstants } from 'authorizenet';
-import subscriptionModel from '@/lib/userModel';
+import crypto from 'crypto';
+import { APIContracts, APIControllers, Constants as SDKConstants } from 'authorizenet';
 import donationModel from '@/lib/donationModel';
 import connectDB from '@/lib/connnectDB';
 import { notify } from '@/lib/notify';
-import sendEmail from '@/lib/sendEmail'
-import { getAuth, clerkClient } from '@clerk/nextjs/server'
-
+import sendEmail from '@/lib/sendEmail';
+import { getCallerId } from '@/lib/auth';
+import { resolveDonationTarget, cleanDonor } from '@/lib/donationContext';
+import {
+    badRequest,
+    executeGateway,
+    interpretTransaction,
+    paymentRateLimit,
+    cardRateLimit,
+    serverError,
+    validateAmount,
+    validateCard,
+} from '@/lib/requestGuards';
 
 function formatDate(date) {
-    let year = date.getFullYear();
-    let month = String(date.getMonth() + 1).padStart(2, '0'); // Months are 0-indexed
-    let day = String(date.getDate()).padStart(2, '0');
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
     return `${month}/${day}/${year}`;
 }
 
+/**
+ * POST /api/v1/donate — one-time card gift.
+ * Body: { cardNumber, expiryMonth, expiryYear, cvv, amount, email, firstName, lastName,
+ *         room_id?, workspace_id? }
+ * Donor attribution comes from the Clerk session (cookie or Bearer), never the body.
+ */
 export const POST = async (req) => {
     try {
-        const { cardNumber, expiryMonth, expiryYear, cvv, email, firstName,lastName, amount } = await req.json();
-        const constants = {
-            apiLoginKey: process.env.AUTHORIZENET_API_LOGIN_ID, // Your Authorize.Net API Login ID
-            transactionKey: process.env.AUTHORIZENET_TRANSACTION_KEY, // Your Authorize.Net Transaction Key
-        };
+        const limited = paymentRateLimit(req, { userId: getCallerId(req) });
+        if (limited) return limited;
 
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
+        }
 
+        const { value: amount, error: amountError } = validateAmount(body?.amount);
+        if (amountError) return badRequest(amountError);
+        const { card, error: cardError } = validateCard(body || {});
+        if (cardError) return badRequest(cardError);
+        const cardLimited = cardRateLimit(card);
+        if (cardLimited) return cardLimited;
+        const { email, firstName, lastName } = cleanDonor(body || {});
 
-      
+        const donorUserId = getCallerId(req);
+        const target = await resolveDonationTarget(body);
 
         const merchantAuthenticationType = new APIContracts.MerchantAuthenticationType();
-        merchantAuthenticationType.setName(constants.apiLoginKey);
-        merchantAuthenticationType.setTransactionKey(constants.transactionKey);
+        merchantAuthenticationType.setName(process.env.AUTHORIZENET_API_LOGIN_ID);
+        merchantAuthenticationType.setTransactionKey(process.env.AUTHORIZENET_TRANSACTION_KEY);
 
         const creditCard = new APIContracts.CreditCardType();
-        creditCard.setCardNumber(cardNumber);
-        creditCard.setExpirationDate(`${expiryMonth}-${expiryYear}`);
-        creditCard.setCardCode(cvv);
+        creditCard.setCardNumber(card.number);
+        creditCard.setExpirationDate(card.expiration);
+        creditCard.setCardCode(card.cvv);
 
         const paymentType = new APIContracts.PaymentType();
         paymentType.setCreditCard(creditCard);
@@ -42,11 +69,8 @@ export const POST = async (req) => {
         const transactionSetting = new APIContracts.SettingType();
         transactionSetting.setSettingName('recurringBilling');
         transactionSetting.setSettingValue('false');
-
-        const transactionSettingList = [transactionSetting];
-        
         const transactionSettings = new APIContracts.ArrayOfSetting();
-        transactionSettings.setSetting(transactionSettingList);
+        transactionSettings.setSetting([transactionSetting]);
 
         const transactionRequestType = new APIContracts.TransactionRequestType();
         transactionRequestType.setTransactionType(APIContracts.TransactionTypeEnum.AUTHCAPTURETRANSACTION);
@@ -60,80 +84,54 @@ export const POST = async (req) => {
 
         const ctrl = new APIControllers.CreateTransactionController(createRequest.getJSON());
         ctrl.setEnvironment(SDKConstants.endpoint.production);
-     
 
-        const response = await new Promise((resolve, reject) => {
-            ctrl.execute(() => {
-                const apiResponse = ctrl.getResponse();
-                const response = new APIContracts.CreateTransactionResponse(apiResponse);
+        let result;
+        try {
+            const gatewayResponse = await executeGateway(ctrl, APIContracts.CreateTransactionResponse);
+            result = interpretTransaction(gatewayResponse, APIContracts);
+        } catch (gwErr) {
+            console.error('donate gateway error:', gwErr);
+            return NextResponse.json({ success: false, message: gwErr?.error || 'Donation failed' }, { status: 502 });
+        }
+        if (!result.success) {
+            return NextResponse.json({ success: false, message: result.error || 'Card declined' }, { status: 402 });
+        }
 
-                if (response !== null) {
-                    if (response.getMessages().getResultCode() === APIContracts.MessageTypeEnum.OK) {
-                        if (response.getTransactionResponse() && response.getTransactionResponse().getMessages()) {
-                            console.log('Successfully created transaction with Transaction ID: ' + response.getTransactionResponse().getTransId());
-                            console.log('Response Code: ' + response.getTransactionResponse().getResponseCode());
-                            console.log('Message Code: ' + response.getTransactionResponse().getMessages().getMessage()[0].getCode());
-                            console.log('Description: ' + response.getTransactionResponse().getMessages().getMessage()[0].getDescription());
-                            resolve({ success: true, transactionId: response.getTransactionResponse().getTransId() });
-                        } else {
-                            console.log('Failed Transaction.',1);
-                            if(response.getTransactionResponse().getErrors() != null) {
-                                console.log('Error Code: ' + response.getTransactionResponse().getErrors().getError()[0].getErrorCode());
-                                console.log('Error message: ' + response.getTransactionResponse().getErrors().getError()[0].getErrorText());
-                                reject({ success: false, error: response.getTransactionResponse().getErrors().getError()[0].getErrorText() });
-                            }
-                        }
-                    } else {
-                        console.log('Failed Transaction.',2);
-                        if (response.getTransactionResponse() && response.getTransactionResponse().getErrors()) {
-                            console.log('Error Code: ' + response.getTransactionResponse().getErrors().getError()[0].getErrorCode());
-                            console.log('Error message: ' + response.getTransactionResponse().getErrors().getError()[0].getErrorText());
-                            reject({ success: false, error: response.getTransactionResponse().getErrors().getError()[0].getErrorText() });
-                        } else {
-                            console.log('Error Code: ' + response.getMessages().getMessage()[0].getCode());
-                            console.log('Error message: ' + response.getMessages().getMessage()[0].getText());
-                            reject({ success: false, error: response.getMessages().getMessage()[0].getText() });
-                        }
-                    }
-                } else {
-                    reject({ success: false, error: 'No response.' });
-                }
+        const receiptToken = crypto.randomBytes(16).toString('hex');
+
+        // Log the donation so it shows up in dashboard analytics.
+        try {
+            await connectDB();
+            await donationModel.create({
+                transactionId: result.transactionId,
+                donorUserId: donorUserId || null,
+                hostUserId: target.hostUserId,
+                workspaceId: target.workspaceId,
+                firstName,
+                lastName,
+                email,
+                amount,
+                method: 'card',
+                status: 'succeeded',
+                receiptToken,
             });
-        });
-
-
-        if(response.success){
-            // Log the donation so it shows up in dashboard analytics.
-            try {
-                const { userId } = (typeof getAuth === 'function') ? getAuth(req) : { userId: null };
-                await connectDB();
-                await donationModel.create({
-                    transactionId: response.transactionId,
-                    donorUserId: userId || null,
-                    firstName: firstName || '',
-                    lastName: lastName || '',
-                    email: email || '',
-                    amount: Number(amount) || 0,
-                    method: 'card',
-                    status: 'succeeded',
+            if (donorUserId) {
+                await notify({
+                    userId: donorUserId,
+                    type: 'donation.received',
+                    title: '🎉 Partnership Support Received Successfully!',
+                    body: `Thank you for partnering with Hallelujah Gospel Globally. Partnership Amount: $${amount.toLocaleString()}.`,
+                    link: '/dashboard',
+                    icon: '🎉',
                 });
-                // Send the donor a thank-you notification (in-app), if they are signed in.
-                if (userId) {
-                    await notify({
-                        userId,
-                        type: 'donation.received',
-                        title: '🎉 Partnership Support Received Successfully!',
-                        body: `Thank you for partnering with Hallelujah Gospel Globally. Partnership Amount: $${Number(amount).toLocaleString()}.`,
-                        link: '/dashboard',
-                        icon: '🎉',
-                    });
-                }
-            } catch (logErr) {
-                console.error('Donation logging failed (non-fatal):', logErr?.message);
             }
+        } catch (logErr) {
+            console.error('Donation logging failed (non-fatal):', logErr?.message, 'transactionId:', result.transactionId);
+        }
 
+        if (email) {
             try {
-                const fullName = `${firstName || ''} ${lastName || ''}`.trim();
+                const fullName = `${firstName} ${lastName}`.trim();
                 const message = `🎉 Partnership Support Received Successfully!
 
 Hello ${fullName},
@@ -149,20 +147,18 @@ Warm regards,
 The Hallelujah Gospel Globally Team`;
 
                 await sendEmail(email, '🎉 Partnership Support Received Successfully!', message);
-            } catch (error) {
-                console.log('error during send mail : ', error.message)
+            } catch (mailErr) {
+                console.error('donation email failed (non-fatal):', mailErr?.message);
             }
-
-            return NextResponse.json(response,{status: 200});
-        }else{
-            return NextResponse.json(response,{status: 501});
         }
 
+        return NextResponse.json({
+            success: true,
+            transactionId: result.transactionId,
+            receipt: receiptToken,
+        }, { status: 200 });
     } catch (error) {
-        console.log(error)
-        return NextResponse.json({ success: false, message: error.error || error.message }, { status: 500 });
+        console.error('POST /api/v1/donate error:', error);
+        return serverError('Donation could not be processed. Please try again.');
     }
 };
-
-
-

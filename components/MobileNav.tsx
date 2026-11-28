@@ -5,11 +5,10 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 
-import { Sheet, SheetClose, SheetContent, SheetTrigger } from '@/components/ui/sheet';
-import { planslist, sidebarLinks, isSidebarLinkVisible, sidebarLabelFor, getPlan } from '@/constants';
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { sidebarLinks, isSidebarLinkVisible, sidebarLabelFor, getPlan } from '@/constants';
 import { cn } from '@/lib/utils';
 import { BsCalendar2Check } from "react-icons/bs";
-import { BsCalendar2Minus } from "react-icons/bs";
 import { MdOutlineDashboard, MdSettings } from "react-icons/md";
 import { AiOutlineVideoCamera } from "react-icons/ai";
 import { RiVideoChatLine } from "react-icons/ri";
@@ -80,17 +79,26 @@ const MobileNav = () => {
           </button>
         </SheetTrigger>
         <SheetContent side="left" className="border-none bg-background-3 p-0">
+          {/* Radix Dialog requires a title/description for screen readers. */}
+          <SheetTitle className="sr-only">Navigation menu</SheetTitle>
+          <SheetDescription className="sr-only">Dashboard sections and plan details</SheetDescription>
           <div className="flex h-full flex-col sidebar-glow no-scrollbar overflow-y-auto">
             <div className="p-6 pb-4 flex items-center justify-between">
-              <Link href="/" className="flex flex-col items-center justify-center gap-1">
-                <Image
-                  src="/icons/full-logo.png"
-                  width={100}
-                  height={100}
-                  alt="Sing Along logo"
-                />
-                <span className='text-[#16A34A] font-bold text-[14px] leading-tight' style={{ fontFamily: "'Marcellus', serif" }}>Connect</span>
-              </Link>
+              {/* Same emblem + wordmark as the desktop Sidebar. */}
+              <SheetClose asChild>
+                <Link href="/" className="flex flex-col items-center justify-center gap-1">
+                  <Image
+                    src="/images/home/emblem.png"
+                    width={60}
+                    height={56}
+                    alt="SingAlong Connect logo"
+                  />
+                  <span className="m-0 text-base font-extrabold leading-none tracking-wide">
+                    <span className="bg-gradient-to-b from-[#FF6A1A] to-[#D9280F] bg-clip-text text-transparent">SING ALONG</span>{' '}
+                    <span className="bg-gradient-to-b from-[#F6B730] to-[#E2900C] bg-clip-text text-transparent">CONNECT</span>
+                  </span>
+                </Link>
+              </SheetClose>
               <ThemeToggle />
             </div>
 
@@ -113,17 +121,21 @@ const MobileNav = () => {
                         key={item.label}
                         title={locked ? `Available on ${item.planFeature === 'analytics' ? 'Professional+' : 'paid plans'} — upgrade to unlock` : undefined}
                         className={cn(
-                          'flex gap-4 items-center p-4 rounded-lg w-full max-w-60',
+                          'flex gap-4 items-center p-4 rounded-xl w-full max-w-60 transition-colors',
                           {
-                            'bg-orange-500': isActive && !locked,
+                            // Same treatment as the desktop Sidebar; text-[#fff] (not
+                            // text-white) so the light theme's text-white flip can't
+                            // turn the label navy on the gold gradient.
+                            'sidebar-link-active bg-gradient-to-b from-[#F7B52F] to-[#E08B0B] text-[#fff] shadow-[0_10px_24px_-10px_rgba(224,139,11,0.7)]': isActive && !locked,
+                            'hover:bg-[#E9A21B]/10': !isActive || locked,
                             'opacity-60': locked,
                           }
                         )}
                       >
-                        <span className="text-white">
+                        <span className={isActive && !locked ? 'text-[#fff]' : 'text-white'}>
                           {Icon}
                         </span>
-                        <p className="font-semibold flex items-center gap-2">
+                        <p className={cn('m-0 font-semibold flex items-center gap-2', isActive && !locked ? 'text-[#fff]' : 'text-white')}>
                           {label}
                           {locked && <Lock size={12} className="opacity-80" aria-label="Locked — upgrade required" />}
                         </p>
@@ -133,13 +145,14 @@ const MobileNav = () => {
                 })}
 
                 <div className='mt-auto'>
-                  <div className='py-2 border-b border-t border-white/40 flex items-center justify-between !bg-[url("/images/green.jpg")] rounded-md p-2'>
+                  <div className='rounded-xl bg-white/[0.04] border border-white/10 p-3 flex items-center justify-between gap-3'>
                     <div className='flex flex-col'>
-                      <h4 className='text-white/90 text-2xl mb-1'>{subscription || 'free'}</h4>
-                      <p className='text-white/70 text-xs'> No Cost ${planslist[subscription || 'free']?.price}/month</p>
+                      <span className='text-[10px] uppercase tracking-wider text-white/60'>Plan</span>
+                      <h4 className='text-white font-semibold text-lg mb-0'>{viewerPlan.title}</h4>
+                      <p className='text-white/55 text-xs m-0'>{viewerPlan.price ? `$${viewerPlan.price}/month` : 'Free'}</p>
                     </div>
                     <SheetClose asChild>
-                      <Link href={'/plans'} className='block py-2 px-4 text-white/90 rounded-3xl hover:bg-black/30 text-sm '>Upgrade</Link>
+                      <Link href={'/plans'} className='shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold text-deep-gold border border-deep-gold/50 hover:bg-deep-gold/10 transition-colors'>Upgrade</Link>
                     </SheetClose>
                   </div>
 

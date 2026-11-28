@@ -2,26 +2,41 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/connnectDB";
 import altarCallModel from "@/lib/altarCallModel";
 import { notify } from "@/lib/notify";
+import { requireParticipant } from "@/lib/livekitAuth";
+import { roomWriteLimit, notifyThrottle } from "@/lib/requestGuards";
 
 /**
- * Participant responds to an altar call.
+ * Participant responds to an altar call. Guests allowed.
  *
- * POST { id, userId?, name, note? }
+ * POST { id, name?, note? }   headers: X-LiveKit-Token (or X-Admit-Key / host session)
  *
- * - One response per (call, userId) when signed in (de-duped); guests can respond
- *   multiple times only by entering different names — acceptable for an MVP.
- * - Pings the host with the new responder name so they see it without polling.
+ * - Caller must be a participant of the call's room (see lib/livekitAuth.js).
+ *   The responder's userId and name come from the verified token identity /
+ *   name (body `userId` ignored; body `name` only used when the token carries
+ *   none). One response per (call, signed-in user). 10/min per IP+room.
+ * - Pings the host (at most once per room per minute).
+ * - The response never echoes other responders back (names/notes are private
+ *   to the host).
  */
 export async function POST(req) {
     try {
         await connectDB();
-        const { id, userId, name, note } = await req.json();
-        if (!id || !name?.trim()) {
-            return NextResponse.json({ success: false, message: 'id and name are required' }, { status: 400 });
+        const { id, name, note } = await req.json().catch(() => ({}));
+        if (!id || typeof id !== 'string') {
+            return NextResponse.json({ success: false, message: 'id is required' }, { status: 400 });
         }
 
-        const call = await altarCallModel.findById(id);
+        const call = await altarCallModel.findById(id).catch(() => null);
         if (!call) return NextResponse.json({ success: false, message: 'Altar call not found' }, { status: 404 });
+        const { participant, response } = await requireParticipant(req, String(call.roomId));
+        if (response) return response;
+        const limited = roomWriteLimit(req, { scope: 'altar', roomId: call.roomId, identity: participant.identity, limit: 10 });
+        if (limited) return limited;
+        const userId = participant.userId || null;
+        const displayName = (participant.name || (typeof name === 'string' ? name : '')).toString().trim();
+        if (!displayName) {
+            return NextResponse.json({ success: false, message: 'name is required' }, { status: 400 });
+        }
         if (call.status !== 'active') {
             return NextResponse.json({ success: false, message: 'This altar call has closed.' }, { status: 410 });
         }
@@ -30,40 +45,41 @@ export async function POST(req) {
         if (userId) {
             const already = (call.responders || []).some((r) => r.userId === userId);
             if (already) {
-                return NextResponse.json({ success: true, alreadyResponded: true, call }, { status: 200 });
+                return NextResponse.json({ success: true, alreadyResponded: true }, { status: 200 });
             }
+        }
+        if ((call.responders || []).length >= 5000) {
+            return NextResponse.json({ success: false, message: 'This altar call is full.' }, { status: 429 });
         }
 
         const responder = {
             userId: userId || null,
-            name: name.trim().slice(0, 80),
-            note: (note || '').trim().slice(0, 300),
+            name: displayName.slice(0, 80),
+            note: (typeof note === 'string' ? note : '').trim().slice(0, 300),
             respondedAt: new Date(),
         };
 
-        const updated = await altarCallModel.findByIdAndUpdate(
-            id,
-            { $push: { responders: responder } },
-            { new: true }
-        );
+        await altarCallModel.findByIdAndUpdate(id, { $push: { responders: responder } });
 
         // Notify the host so they see the response in the bell even if they're not on the panel.
-        try {
-            await notify({
-                userId: call.hostUserId,
-                type: 'system',
-                title: '✝️ Altar call response',
-                body: `${responder.name} responded — ${call.type}`,
-                link: `/meeting/${call.roomId}`,
-                icon: '✝️',
-            });
-        } catch (e) {
-            console.error('altar.response notify failed:', e?.message);
+        if (call.hostUserId && notifyThrottle(`altar:${call.roomId}`)) {
+            try {
+                await notify({
+                    userId: call.hostUserId,
+                    type: 'system',
+                    title: '✝️ Altar call response',
+                    body: `${responder.name} responded — ${call.type}`,
+                    link: `/meeting/${call.roomId}`,
+                    icon: '✝️',
+                });
+            } catch (e) {
+                console.error('altar.response notify failed:', e?.message);
+            }
         }
 
-        return NextResponse.json({ success: true, responder, call: updated }, { status: 201 });
+        return NextResponse.json({ success: true, responder }, { status: 201 });
     } catch (error) {
         console.error('POST /api/v1/altar-call/respond error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Could not send your response' }, { status: 500 });
     }
 }

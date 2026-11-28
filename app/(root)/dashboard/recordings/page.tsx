@@ -3,11 +3,13 @@
 import { useUser } from '@clerk/nextjs';
 import axios from 'axios';
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { Disc, Download, ExternalLink, RefreshCw, Clock, Calendar } from 'lucide-react';
-import Loader from '@/components/Loader';
+import Link from 'next/link';
+import { Disc, Download, ExternalLink, RefreshCw, Clock, Calendar, Sparkles } from 'lucide-react';
 import PermissionGate from '@/components/PermissionGate';
 import { useToast } from '@/components/ui/use-toast';
 import { WorkspaceContext } from '@/providers/WorkspaceProvider';
+import { subscriptionContext } from '@/providers/SubscriptionProvider';
+import { getPlan } from '@/constants';
 
 interface Recording {
   _id: string;
@@ -30,6 +32,22 @@ const STATUS_BADGE: Record<Recording['status'], { label: string; cls: string }> 
   aborted:   { label: 'Stopped',    cls: 'bg-white/5 text-white/60' },
 };
 
+/** In-page loading placeholder (keeps the dashboard chrome instead of a full-screen loader). */
+function RecordingsSkeleton() {
+  return (
+    <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" aria-busy="true" aria-label="Loading recordings">
+      {[0, 1, 2].map((i) => (
+        <li key={i} className="card-premium p-5 flex flex-col gap-3 animate-pulse">
+          <div className="h-4 w-2/3 rounded bg-white/10" />
+          <div className="h-3 w-1/2 rounded bg-white/10" />
+          <div className="h-3 w-1/3 rounded bg-white/10" />
+          <div className="h-8 w-28 rounded-lg bg-white/10 mt-1" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function formatDuration(sec: number | null): string {
   if (!sec || sec < 1) return '—';
   const h = Math.floor(sec / 3600);
@@ -42,6 +60,8 @@ const RecordingsPage = () => {
   const { user, isLoaded } = useUser();
   const { activeWorkspace } = useContext(WorkspaceContext);
   const { toast } = useToast();
+  const { subscription } = (useContext(subscriptionContext) || {}) as { subscription?: string };
+  const plan = getPlan(subscription);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -74,8 +94,6 @@ const RecordingsPage = () => {
     return () => clearInterval(t);
   }, [isLoaded, fetchRecordings]);
 
-  if (!isLoaded) return <Loader />;
-
   return (
     <section className="flex size-full flex-col gap-6 text-white pb-12">
       <div className="flex items-center justify-between flex-wrap gap-4 mt-24">
@@ -98,8 +116,17 @@ const RecordingsPage = () => {
         </button>
       </div>
 
-      {loading && recordings.length === 0 ? (
-        <Loader />
+      {!isLoaded || (loading && recordings.length === 0) ? (
+        <RecordingsSkeleton />
+      ) : recordings.length === 0 && !plan.canRecord ? (
+        <div className="card-premium p-10 text-center text-white/80">
+          <Sparkles size={40} className="mx-auto mb-4 text-deep-gold" />
+          <p className="text-lg font-semibold text-white">Recording isn&apos;t included in your {plan.title} plan</p>
+          <p className="text-sm mt-2">Upgrade to a paid plan to record your sessions and find them here.</p>
+          <Link href="/plans" className="hero-quick-link hero-quick-link-gold mt-5 inline-flex">
+            <Sparkles size={14} /> See plans
+          </Link>
+        </div>
       ) : recordings.length === 0 ? (
         <div className="card-premium p-10 text-center text-white/60">
           <Disc size={40} className="mx-auto mb-4 text-deep-gold/60" />

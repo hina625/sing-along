@@ -33,11 +33,12 @@ const ROLE_LABEL: Record<Role, string> = {
   guest: 'Guest',
 };
 const ROLE_BADGE: Record<Role, string> = {
-  admin: 'bg-[#5A2D82]/30 text-[#D4AF37] border-[#D4AF37]/40',
-  host: 'bg-[#F57C00]/15 text-orange-300 border-orange-400/30',
-  cohost: 'bg-[#2CA6A4]/15 text-teal-300 border-teal-400/30',
-  member: 'bg-white/5 text-white/70 border-white/10',
-  guest: 'bg-white/5 text-white/50 border-white/10',
+  // `role-pill--*` (globals.css) swaps in dark-on-light colors in light theme.
+  admin: 'role-pill--admin bg-[#5A2D82]/30 text-[#E9C46A] border-[#D4AF37]/50',
+  host: 'role-pill--host bg-[#F57C00]/15 text-orange-300 border-orange-400/30',
+  cohost: 'role-pill--cohost bg-[#2CA6A4]/15 text-teal-300 border-teal-400/30',
+  member: 'role-pill--member bg-white/5 text-white/80 border-white/15',
+  guest: 'role-pill--guest bg-white/5 text-white/70 border-white/15',
 };
 
 interface Member {
@@ -93,7 +94,7 @@ const MembersPage = () => {
       // Pending invites are admin-only — silently skip on 403.
       try {
         const inviteRes = await axios.get(
-          `/api/v1/workspace/invite?workspace_id=${activeWorkspace._id}&user_id=${user.id}`
+          `/api/v1/workspace/invite?workspace_id=${activeWorkspace._id}`
         );
         if (inviteRes.data?.success) setInvites(inviteRes.data.invites || []);
       } catch {
@@ -261,7 +262,7 @@ const MembersPage = () => {
       </div>
 
       {isAdmin && invites.length > 0 && (
-        <div className="rounded-2xl border border-white/10 bg-background-3/30 backdrop-blur-xl p-5">
+        <div className="card-premium p-5">
           <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
             <Mail size={18} /> Pending invitations <span className="text-white/40 text-sm">({invites.length})</span>
           </h3>
@@ -302,7 +303,7 @@ const MembersPage = () => {
         </div>
       )}
 
-      <div className="rounded-2xl border border-white/10 bg-background-3/30 backdrop-blur-xl p-5">
+      <div className="card-premium p-5">
         <h3 className="text-lg font-semibold mb-4">
           Team <span className="text-white/40 text-sm">({members.length})</span>
         </h3>
@@ -315,6 +316,8 @@ const MembersPage = () => {
                 || m.profile?.email
                 || m.userId;
               const isSelf = m.userId === user?.id;
+              // The workspace owner can't be demoted or removed (server-enforced too).
+              const isOwner = m.userId === activeWorkspace.ownerUserId;
               return (
                 <li key={m._id} className="flex items-center gap-4 py-3 flex-wrap">
                   <div className="relative w-12 h-12 rounded-full overflow-hidden border border-white/10 flex-shrink-0">
@@ -334,7 +337,7 @@ const MembersPage = () => {
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    {isAdmin && !isSelf ? (
+                    {isAdmin && !isSelf && !isOwner ? (
                       <select
                         value={m.role}
                         onChange={(e) => changeRole(m, e.target.value as Role)}
@@ -359,7 +362,7 @@ const MembersPage = () => {
                         {ROLE_LABEL[m.role]}
                       </span>
                     )}
-                    {isAdmin && !isSelf && (
+                    {isAdmin && !isSelf && !isOwner && (
                       <button
                         onClick={() => removeMember(m)}
                         className="text-red-300 hover:text-red-200 p-1.5 rounded-md hover:bg-red-500/10"

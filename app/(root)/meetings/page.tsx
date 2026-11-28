@@ -85,7 +85,7 @@ const getDayName = (date: Date): string => {
   return dayNames[date.getDay()];
 };
 
-const page = () => {
+const PublicMeetingsPage = () => {
   const [publicRooms, setPublicRooms] = useState<IRoomDetails[]>([]);
   const router = useRouter()
   const fallbackImage = '/images/avatar-3.png'
@@ -198,4 +198,4 @@ const page = () => {
   )
 }
 
-export default page
+export default PublicMeetingsPage

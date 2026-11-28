@@ -52,8 +52,10 @@ const PlansPage = () => {
     );
 
     const renderAction = (plan: VisiblePlan) => {
-        const isCurrent = subscription === plan.key
-            || (plan.key === 'growth' && subscription === 'plus'); // legacy alias
+        // Only a signed-in visitor has a "current" plan — logged-out visitors
+        // default to 'free' in the context and must not see "Current Plan".
+        const isCurrent = !!user && (subscription === plan.key
+            || (plan.key === 'growth' && subscription === 'plus')); // legacy alias
         if (isCurrent) return <PlanButton plan={plan} disabled>Current Plan</PlanButton>;
         if (plan.key === 'free') return <PlanButton plan={plan} disabled>Free Forever</PlanButton>;
         return (
@@ -68,7 +70,7 @@ const PlansPage = () => {
             <PageHero
                 eyebrow="Pricing plans"
                 title={<>Pricing for <Gold>Every Team</Gold></>}
-                sub="Start free. Upgrade as your audience grows. All plans include live meetings, recordings, and real-time collaboration."
+                sub="Start free. Upgrade as your audience grows. All plans include live meetings and real-time collaboration; recording comes with paid plans."
             />
 
             <section className={`${sectionCls} !pt-[1.5rem]`}>
@@ -90,7 +92,7 @@ const PlansPage = () => {
                     </div>
 
                     <div className="mt-[3rem] text-center">
-                        <p className="m-0 mb-[0.5rem] text-base text-[#2B3A55]">All paid plans include priority support. Questions?</p>
+                        <p className="m-0 mb-[0.5rem] text-base text-[#2B3A55]">Priority support is included with the Business plan. Questions?</p>
                         <a href="/contact-us" className="inline-flex items-center gap-2 border-b-2 border-[#DCE6F4] pb-1 text-lg font-semibold !text-[#0B2A6B] hover:border-[#E9A21B]">
                             Contact us <ArrowRight size={20} className="text-[#E9A21B]" />
                         </a>

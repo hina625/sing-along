@@ -3,57 +3,56 @@ import connectDB from "@/lib/connnectDB";
 import prayerRequestModel from "@/lib/prayerRequestModel";
 import roomModel from "@/lib/roomModel";
 import { notify } from "@/lib/notify";
-import { hasPermission, requirePermission } from "@/lib/permissions";
+import { hasPermission } from "@/lib/permissions";
+import { requireUser, requireMember, isRoomHost, forbidden } from "@/lib/auth";
+import { badRequest, isObjectId, serverError, roomWriteLimit, notifyThrottle } from "@/lib/requestGuards";
+import { requireParticipant } from "@/lib/livekitAuth";
 
 /**
- * GET: Fetch prayer requests.
+ * GET: Fetch prayer requests. Auth required.
  * Modes:
- *   - ?roomId=...                 → requests for one room (in-call use)
- *   - ?host_user_id=...           → all requests across rooms the user hosts (dashboard queue)
- * Optional: visibility ('public'|'private'|'all'), status, limit
+ *   - ?workspace_id=...   → the workspace's requests (prayerRequests:view;
+ *                           private ones only with prayerRequests:manage)
+ *   - ?roomId=...         → one room's requests (room host sees all; anyone
+ *                           else only public ones)
+ *   - (neither)           → requests across the caller's own personal rooms
+ * Optional: visibility ('public'|'private'|'all'), status, prayed_by, limit.
+ * `host_user_id` is accepted for old clients but ignored.
  */
 export const GET = async (req) => {
     try {
-        await connectDB();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+
         const { searchParams } = new URL(req.url);
         const roomId = searchParams.get('roomId');
-        const hostUserId = searchParams.get('host_user_id');
         const workspaceId = searchParams.get('workspace_id');
         const visibility = searchParams.get('visibility') || 'all';
         const status = searchParams.get('status');
         const prayedBy = searchParams.get('prayed_by');
-        const limit = Math.min(parseInt(searchParams.get('limit') || '100', 10), 500);
+        const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100', 10) || 100, 1), 500);
 
-        if (!roomId && !hostUserId && !workspaceId) {
-            return NextResponse.json({ success: false, message: "roomId, host_user_id, or workspace_id is required" }, { status: 400 });
-        }
-
+        await connectDB();
         const filter = {};
-
-        // Visibility cap: members with view-only see public prayers; only those
-        // with manage (hosts/prayer team/admins) see private ones. Determined
-        // up-front so workspace-scoped reads can apply it.
         let visibilityCap = null;
-        if (workspaceId && hostUserId) {
-            const denied = await requirePermission({
-                workspaceId, userId: hostUserId, resource: 'prayerRequests', action: 'view',
-            });
-            if (denied) return denied;
-            const canManage = await hasPermission({
-                workspaceId, userId: hostUserId, resource: 'prayerRequests', action: 'manage',
-            });
-            if (!canManage) visibilityCap = 'public';
-        }
 
-        if (roomId) {
-            filter.roomId = roomId;
-        } else if (workspaceId) {
-            // Workspace-wide scope: every member with view sees all the workspace's
-            // prayer requests, no longer limited to rooms the requester hosted.
+        if (workspaceId) {
+            if (!isObjectId(workspaceId)) return badRequest('Invalid workspace_id');
+            const denied = await requireMember(workspaceId, userId, 'prayerRequests', 'view');
+            if (denied) return denied;
+            const canManage = await hasPermission({ workspaceId, userId, resource: 'prayerRequests', action: 'manage' });
+            if (!canManage) visibilityCap = 'public';
             filter.workspaceId = workspaceId;
+            if (roomId) filter.roomId = String(roomId);
+        } else if (roomId) {
+            const room = await roomModel.findOne({ room_id: String(roomId) }).lean();
+            if (!room) return NextResponse.json({ success: true, requests: [] }, { status: 200 });
+            const host = await isRoomHost(room, userId);
+            if (!host) visibilityCap = 'public';
+            filter.roomId = room.room_id;
         } else {
-            // Legacy fallback for non-workspace data: scope by the host's rooms.
-            const rooms = await roomModel.find({ user_id: hostUserId }, { room_id: 1 }).lean();
+            // Personal scope: the caller's own non-workspace rooms.
+            const rooms = await roomModel.find({ user_id: userId }, { room_id: 1 }).lean();
             const roomIds = rooms.map((r) => r.room_id);
             if (roomIds.length === 0) {
                 return NextResponse.json({ success: true, requests: [] }, { status: 200 });
@@ -70,142 +69,173 @@ export const GET = async (req) => {
         } else if (visibilityCap) {
             filter.visibility = visibilityCap;
         }
+
         // The Supported tab sends `prayed_by=<user.id>` instead of a status. It
-        // should union two flows so nothing supported is hidden:
-        //   1. requests the user has personally heart-tapped (prayedBy includes them)
-        //   2. requests an admin has globally marked supported (status === 'prayed')
-        // Without (2), older admin "Mark Supported" actions become invisible because
-        // they leave Pending but never registered the user in prayedBy.
+        // unions requests the user heart-tapped with requests globally marked
+        // supported (status === 'prayed').
         if (prayedBy) {
-            filter.$or = [{ prayedBy }, { status: 'prayed' }];
-        } else if (status) {
+            filter.$or = [{ prayedBy: userId }, { status: 'prayed' }];
+        } else if (status && ['pending', 'prayed', 'archived'].includes(status)) {
             filter.status = status;
         }
 
         const requests = await prayerRequestModel.find(filter)
             .sort({ timestamp: -1 })
-            .limit(limit);
+            .limit(limit)
+            .lean();
 
         return NextResponse.json({ success: true, requests }, { status: 200 });
     } catch (error) {
         console.error("GET /api/v1/prayer-request error:", error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not load prayer requests');
     }
 };
 
 /**
- * POST: Submit a new prayer request.
+ * POST: Submit a new prayer request from inside a meeting.
+ *   headers: X-LiveKit-Token (or X-Admit-Key / host session) — guests OK,
+ *   the token proves participation.
+ *   { roomId, content, visibility?, senderName? }
+ * senderId comes from the verified participant identity (body senderId is
+ * ignored); senderName from the token name (body senderName is used only as a
+ * fallback, e.g. "Anonymous"). 5/min per IP+room. The host is notified at most
+ * once per room per minute.
  */
 export const POST = async (req) => {
     try {
-        await connectDB();
-        const { roomId, senderId, senderName, content, visibility } = await req.json();
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
+        }
+        const { roomId, senderName, content, visibility } = body || {};
 
-        if (!roomId || !senderId || !content?.trim()) {
-            return NextResponse.json({ success: false, message: "Missing required fields" }, { status: 400 });
+        if (!roomId || typeof roomId !== 'string' || typeof content !== 'string' || !content.trim()) {
+            return badRequest("Missing required fields");
         }
 
+        await connectDB();
+        const parentRoom = await roomModel.findOne(
+            { room_id: String(roomId) },
+            { room_id: 1, workspaceId: 1, user_id: 1, endedAt: 1, endedReason: 1, cohostIdentities: 1 }
+        ).lean();
+        if (!parentRoom) {
+            return NextResponse.json({ success: false, message: "Meeting not found" }, { status: 404 });
+        }
+        const { participant, response } = await requireParticipant(req, String(roomId), { room: parentRoom });
+        if (response) return response;
+        const limited = roomWriteLimit(req, { scope: 'prayer', roomId, identity: participant.identity, limit: 5 });
+        if (limited) return limited;
+
+        // Signed-in participants are attributed by their Clerk id (dashboards
+        // filter on it); guests by their LiveKit / waiting-room identity.
+        const resolvedSenderId = (participant.userId || participant.identity || 'guest').toString().slice(0, 100);
+        const nameFromBody = typeof senderName === 'string' ? senderName.trim() : '';
+        // Let a participant submit anonymously, but never under someone else's name.
+        const resolvedName = nameFromBody.toLowerCase() === 'anonymous' ? 'Anonymous' : (participant.name || nameFromBody || 'Anonymous');
+
         // Inherit workspaceId from the room so dashboards can scope without joins.
-        const parentRoom = await roomModel.findOne({ room_id: roomId }, { workspaceId: 1 }).lean();
         const created = await prayerRequestModel.create({
-            roomId,
-            workspaceId: parentRoom?.workspaceId || null,
-            senderId,
-            senderName: senderName || 'Anonymous',
+            roomId: String(roomId),
+            workspaceId: parentRoom.workspaceId || null,
+            senderId: resolvedSenderId,
+            senderName: String(resolvedName).slice(0, 100),
             content: content.trim().slice(0, 1000),
             visibility: visibility === 'public' ? 'public' : 'private',
         });
 
         // Fan-out: notify the room's host so the bell badge updates.
-        try {
-            const room = await roomModel.findOne({ room_id: roomId }, { user_id: 1 }).lean();
-            if (room?.user_id) {
-                await notify({
-                    userId: room.user_id,
-                    type: 'prayer.new',
-                    title: '🙏 New prayer request',
-                    body: `${created.senderName}: ${created.content.slice(0, 120)}${created.content.length > 120 ? '…' : ''}`,
-                    link: '/dashboard/prayer-requests',
-                    icon: '🙏',
-                });
-            }
-        } catch (notifyErr) {
-            console.error('prayer.new notify failed:', notifyErr?.message);
+        if (parentRoom.user_id && notifyThrottle(`prayer:${parentRoom.room_id}`)) {
+            await notify({
+                userId: parentRoom.user_id,
+                type: 'prayer.new',
+                title: '🙏 New prayer request',
+                body: `${created.senderName}: ${created.content.slice(0, 120)}${created.content.length > 120 ? '…' : ''}`,
+                link: '/dashboard/prayer-requests',
+                icon: '🙏',
+            });
         }
 
         return NextResponse.json({ success: true, request: created }, { status: 201 });
     } catch (error) {
         console.error("POST /api/v1/prayer-request error:", error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not submit prayer request');
     }
 };
 
 /**
- * PATCH: two distinct flows discriminated by the body shape.
+ * PATCH (auth required): two flows discriminated by the body shape.
  *
- *   { id, action: 'togglePray', user_id }
- *     → toggles user_id in the request's prayedBy array. Available to anyone
- *       with prayerRequests.view (so every workspace member can mark "I prayed
- *       for this"). Idempotent toggle — second call removes the user.
+ *   { id, action: 'togglePray' }
+ *     → toggles the CALLER in the request's prayedBy array. Needs
+ *       prayerRequests.view (workspace rows) or room host (personal rows).
  *
- *   { id, status, user_id }
- *     → host/prayer-team flow. Updates the global status (pending/prayed/
- *       archived). Requires prayerRequests.manage.
+ *   { id, status }
+ *     → updates the global status (pending/prayed/archived). Needs
+ *       prayerRequests.manage (workspace rows) or room host (personal rows).
+ *
+ * Any body `user_id` is accepted for old clients but ignored.
  */
 export const PATCH = async (req) => {
     try {
-        await connectDB();
-        const body = await req.json();
-        const { id, action, user_id, status } = body;
-        if (!id) {
-            return NextResponse.json({ success: false, message: "id is required" }, { status: 400 });
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
         }
-        const existing = await prayerRequestModel.findById(id, { workspaceId: 1, prayedBy: 1 }).lean();
+        const { id, action, status } = body || {};
+        if (!id) return badRequest("id is required");
+        if (!isObjectId(String(id))) return badRequest("Invalid id");
+
+        await connectDB();
+        const existing = await prayerRequestModel.findById(id, { workspaceId: 1, prayedBy: 1, roomId: 1, visibility: 1 }).lean();
         if (!existing) {
             return NextResponse.json({ success: false, message: "Prayer request not found" }, { status: 404 });
         }
 
-        if (action === 'togglePray') {
-            if (!user_id) {
-                return NextResponse.json({ success: false, message: "user_id is required" }, { status: 400 });
-            }
+        const allowed = async (perm) => {
             if (existing.workspaceId) {
-                const denied = await requirePermission({
-                    workspaceId: existing.workspaceId, userId: user_id, resource: 'prayerRequests', action: 'view',
-                });
-                if (denied) return denied;
+                const wsId = String(existing.workspaceId);
+                if (!(await hasPermission({ workspaceId: wsId, userId, resource: 'prayerRequests', action: perm }))) return false;
+                // View-only members never see private requests, so they can't act on them.
+                if (perm === 'view' && existing.visibility === 'private') {
+                    return hasPermission({ workspaceId: wsId, userId, resource: 'prayerRequests', action: 'manage' });
+                }
+                return true;
             }
-            const isPraying = (existing.prayedBy || []).includes(user_id);
+            return isRoomHost(existing.roomId, userId);
+        };
+
+        if (action === 'togglePray') {
+            if (!(await allowed('view'))) return forbidden();
+            const isPraying = (existing.prayedBy || []).includes(userId);
             const update = isPraying
-                ? { $pull: { prayedBy: user_id } }
-                : { $addToSet: { prayedBy: user_id } };
+                ? { $pull: { prayedBy: userId } }
+                : { $addToSet: { prayedBy: userId } };
             const updated = await prayerRequestModel.findByIdAndUpdate(id, update, { new: true });
             return NextResponse.json({ success: true, request: updated, praying: !isPraying }, { status: 200 });
         }
 
         if (!['pending', 'prayed', 'archived'].includes(status)) {
-            return NextResponse.json({ success: false, message: "Invalid status" }, { status: 400 });
+            return badRequest("Invalid status");
         }
-        // Workspace-scoped requests need manage permission. Legacy rows without
-        // workspaceId aren't gated (they pre-date workspaces).
-        if (existing.workspaceId && user_id) {
-            const denied = await requirePermission({
-                workspaceId: existing.workspaceId, userId: user_id, resource: 'prayerRequests', action: 'manage',
-            });
-            if (denied) return denied;
-        }
-        // When an admin marks a request as supported, also record their personal
-        // support so the request shows up on their "Supported" tab (which filters
-        // by prayedBy, not by global status). Without this, the request leaves
-        // Pending but becomes invisible to the admin who actioned it.
+        if (!(await allowed('manage'))) return forbidden('Your role does not allow this action');
+
+        // When marking supported, also record the caller's personal support so
+        // the request shows up on their "Supported" tab.
         const updateOp =
-            status === 'prayed' && user_id
-                ? { $set: { status }, $addToSet: { prayedBy: user_id } }
+            status === 'prayed'
+                ? { $set: { status }, $addToSet: { prayedBy: userId } }
                 : { status };
         const updated = await prayerRequestModel.findByIdAndUpdate(id, updateOp, { new: true });
         return NextResponse.json({ success: true, request: updated }, { status: 200 });
     } catch (error) {
         console.error("PATCH /api/v1/prayer-request error:", error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not update prayer request');
     }
 };

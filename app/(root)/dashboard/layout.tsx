@@ -6,8 +6,9 @@ import Sidebar from '@/components/Sidebar';
 import WorkspaceGate from '@/components/WorkspaceGate';
 
 export const metadata: Metadata = {
-  title: 'Sing Along',
-  description: 'A workspace for your team, powered by Stream Chat and Clerk.',
+  title: 'Dashboard',
+  description: 'Your SingAlong Connect workspace: meetings, recordings, members and contributions.',
+  robots: { index: false },
 };
 
 const RootLayout = ({ children }: Readonly<{ children: ReactNode }>) => {

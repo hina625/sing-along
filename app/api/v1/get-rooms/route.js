@@ -1,68 +1,112 @@
 const { NextResponse } = require("next/server")
 import connectDB from '@/lib/connnectDB'
-import roomModel from '@/lib/roomModel';
+import roomModel, { roomLifecycle } from '@/lib/roomModel';
 import { clerkClient } from '@clerk/nextjs/server';
-import { requirePermission } from '@/lib/permissions';
+import { requireUser, requireMember, publicRoom } from '@/lib/auth';
 
+/**
+ * GET /api/v1/get-rooms
+ *   ?public=true                 public, upcoming meetings (anyone). No passcodes,
+ *                                no creator ids.
+ *   ?upcoming=true               scheduled meetings that haven't started
+ *   (default)                    started / past meetings (incl. scheduled ones
+ *                                whose time has passed)
+ *   &workspace_id=<id>           scope to a workspace (caller needs meetings:view)
+ *
+ * Non-public listings require a signed-in caller and are scoped to the
+ * workspace (member check) or to the caller's own rooms. `user_id` is accepted
+ * for old clients but ignored — the scope always comes from the session.
+ * Passcodes are never returned.
+ */
+
+const NOT_BREAKOUT = { $not: /-bo-\d+$/ };
+
+function decorate(room) {
+  const { passcode, ...rest } = room;
+  const { isScheduledForFuture, hasEnded, isLive } = roomLifecycle(room);
+  return { ...rest, hasPasscode: !!passcode, isScheduledForFuture, hasEnded, isLive };
+}
 
 export const GET = async (req) => {
   try {
     await connectDB()
-    const query = new URLSearchParams(req.url.split('?')[1]);
-    const user_id = query.get('user_id');
-    const upcoming = query.get('upcoming');
-    const ispublic = query.get('public');
-    const workspace_id = query.get('workspace_id');
-    let rooms;
+    const { searchParams } = new URL(req.url);
+    const upcoming = searchParams.get('upcoming');
+    const ispublic = searchParams.get('public');
+    const workspace_id = searchParams.get('workspace_id');
+
     if (ispublic) {
-      let now = new Date();
+      const now = new Date();
       now.setHours(now.getHours() - 2);
-      rooms = await roomModel.find({ scheduleTime: { $gt: now }, status: 'public' })
-      rooms = JSON.parse(JSON.stringify(rooms));
+      const rooms = await roomModel
+        .find({ scheduleTime: { $gt: now }, status: 'public', room_id: NOT_BREAKOUT })
+        .sort({ scheduleTime: 1 })
+        .limit(100)
+        .lean();
 
-      for (let index = 0; index < rooms.length; index++) {
-        const room = rooms[index];
-        const userdetail = await clerkClient.users.getUser(room.user_id)
-        rooms[index].user = {
-          avatar: userdetail.imageUrl,
-          name: `${userdetail.firstName || ''} ${userdetail.lastName || ''}`
+      const userCache = new Map();
+      const out = [];
+      for (const room of rooms) {
+        if (room.endedAt && ['host', 'idle'].includes(room.endedReason)) continue;
+        let user = userCache.get(room.user_id);
+        if (user === undefined) {
+          try {
+            const userdetail = await clerkClient.users.getUser(room.user_id);
+            user = {
+              avatar: userdetail.imageUrl,
+              name: `${userdetail.firstName || ''} ${userdetail.lastName || ''}`.trim(),
+            };
+          } catch {
+            user = null;
+          }
+          userCache.set(room.user_id, user);
         }
+        out.push({ ...publicRoom(room), user: user || { avatar: null, name: '' } });
       }
-      return NextResponse.json({ success: true, rooms }, { status: 200 });
+      return NextResponse.json({ success: true, rooms: out }, { status: 200 });
     }
 
-    // Workspace-scoped reads need view permission on meetings.
-    if (workspace_id && user_id) {
-      const denied = await requirePermission({
-        workspaceId: workspace_id, userId: user_id, resource: 'meetings', action: 'view',
-      });
+    const { userId, error } = requireUser(req);
+    if (error) return error;
+
+    // Scoping rule (never an empty filter):
+    //   - workspace_id given → every room in the workspace, for members with
+    //     meetings:view.
+    //   - otherwise → rooms the caller created.
+    let baseFilter;
+    if (workspace_id) {
+      const denied = await requireMember(workspace_id, userId, 'meetings', 'view');
       if (denied) return denied;
+      baseFilter = { workspaceId: workspace_id };
+    } else {
+      baseFilter = { user_id: userId };
     }
 
-    // Scoping rule:
-    //   - workspace_id given → return everything in the workspace (any member
-    //     who passed the meetings.view check above can see all rooms hosted
-    //     in their workspace, not just rooms they personally created).
-    //   - workspace_id missing → legacy fallback that filters by host user_id
-    //     so pre-workspace personal meetings still surface.
-    const baseFilter = workspace_id ? { workspaceId: workspace_id } : { user_id };
-
+    const now = new Date();
+    let rooms;
     if (upcoming) {
-      const currentTime = new Date(); // Get the current time
-
       rooms = await roomModel.find({
         ...baseFilter,
+        room_id: NOT_BREAKOUT,
         isSchedule: true,
-        scheduleTime: { $gt: currentTime }
-      });
-
+        scheduleTime: { $gt: now },
+      }).sort({ scheduleTime: 1 }).limit(200).lean();
     } else {
-      rooms = await roomModel.find({ ...baseFilter, isSchedule: false })
+      rooms = await roomModel.find({
+        ...baseFilter,
+        room_id: NOT_BREAKOUT,
+        $or: [
+          { isSchedule: false },
+          { isSchedule: { $exists: false } },
+          { isSchedule: true, scheduleTime: { $lte: now } },
+        ],
+      }).sort({ start_time: -1 }).limit(200).lean();
     }
 
-    return NextResponse.json({ success: true, rooms }, { status: 200 });
+    return NextResponse.json({ success: true, rooms: rooms.map(decorate) }, { status: 200 });
   } catch (error) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 })
+    console.error('GET /api/v1/get-rooms error:', error);
+    return NextResponse.json({ success: false, message: 'Could not load meetings' }, { status: 500 })
   }
 
 }

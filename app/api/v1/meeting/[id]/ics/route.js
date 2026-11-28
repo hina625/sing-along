@@ -33,7 +33,7 @@ export async function GET(req, { params }) {
         const meetingUrl = `${base.replace(/\/$/, '')}/meeting/${id}`;
 
         const isWorship = (room.mode || 'worship') === 'worship';
-        const title = room.description || (isWorship ? 'Singalong Worship Service' : 'Singalong Meeting');
+        const title = room.description || (isWorship ? 'SingAlong Connect Worship Service' : 'SingAlong Connect Meeting');
         const description = `Join here: ${meetingUrl}${room.description ? `\n\n${room.description}` : ''}`;
 
         const ics = icsContent({
@@ -54,6 +54,6 @@ export async function GET(req, { params }) {
         });
     } catch (error) {
         console.error('GET /api/v1/meeting/[id]/ics error:', error);
-        return new Response(error?.message || 'failed', { status: 500 });
+        return new Response('Could not build the calendar file', { status: 500 });
     }
 }

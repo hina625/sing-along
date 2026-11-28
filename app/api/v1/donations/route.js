@@ -2,12 +2,13 @@ import { NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import connectDB from '@/lib/connnectDB';
 import donationModel from '@/lib/donationModel';
-import { requirePermission } from '@/lib/permissions';
+import { requireUser, requireMember } from '@/lib/auth';
+import { badRequest, isObjectId, serverError } from '@/lib/requestGuards';
 
 /**
  * Donation reports for the dashboard.
  *
- * GET /api/v1/donations?host_user_id=...&workspace_id=...&days=90
+ * GET /api/v1/donations?workspace_id=...&days=90   (auth required)
  *
  * Returns:
  *   summary: { total, count, monthTotal, monthCount, recurringActive, recurringMonthlyValue }
@@ -19,29 +20,29 @@ import { requirePermission } from '@/lib/permissions';
  */
 export async function GET(req) {
     try {
-        await connectDB();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+
         const { searchParams } = new URL(req.url);
-        const hostUserId = searchParams.get('host_user_id');
+        // host_user_id is still accepted for old clients but ignored — the
+        // caller is always the authenticated user.
         const workspaceId = searchParams.get('workspace_id');
-        const days = Math.min(Math.max(parseInt(searchParams.get('days') || '90', 10), 14), 365);
+        const days = Math.min(Math.max(parseInt(searchParams.get('days') || '90', 10) || 90, 14), 365);
 
-        if (!hostUserId && !workspaceId) {
-            return NextResponse.json({ success: false, message: 'host_user_id or workspace_id is required' }, { status: 400 });
-        }
+        await connectDB();
 
-        // Workspace-scoped donation reports require view permission.
-        if (workspaceId && hostUserId) {
-            const denied = await requirePermission({
-                workspaceId, userId: hostUserId, resource: 'donations', action: 'view',
-            });
+        // Scope: workspace reports need donations:view in that workspace.
+        // Personal (no workspace) reports only include gifts attributed to the
+        // caller's own rooms (hostUserId) or given by the caller (donorUserId).
+        let scope;
+        if (workspaceId) {
+            if (!isObjectId(workspaceId)) return badRequest('Invalid workspace_id');
+            const denied = await requireMember(workspaceId, userId, 'donations', 'view');
             if (denied) return denied;
+            scope = { workspaceId: new mongoose.Types.ObjectId(workspaceId) };
+        } else {
+            scope = { $or: [{ hostUserId: userId }, { donorUserId: userId }] };
         }
-
-        // Scope filter — workspace_id is the more accurate scope; donorUserId is *not*
-        // the host (it's the giver). Per-host attribution will land when donations capture
-        // hostUserId at give time. For now, workspace_id is the right key when present.
-        const scope = {};
-        if (workspaceId) scope.workspaceId = new mongoose.Types.ObjectId(workspaceId);
 
         const now = new Date();
         const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
@@ -61,7 +62,7 @@ export async function GET(req) {
 
         // ---- Active recurring subscriptions ----
         const recurringRows = await donationModel
-            .find({ ...scope, isRecurring: true, status: { $in: ['pending', 'succeeded'] }, cancelledAt: null })
+            .find({ ...scope, isRecurring: true, status: { $in: ['pending', 'succeeded'] }, cancelledAt: null }, { receiptToken: 0 })
             .sort({ timestamp: -1 })
             .lean();
 
@@ -74,7 +75,7 @@ export async function GET(req) {
 
         // ---- Recent transactions ----
         const recent = await donationModel
-            .find(scope)
+            .find(scope, { receiptToken: 0 })
             .sort({ timestamp: -1 })
             .limit(50)
             .lean();
@@ -158,6 +159,6 @@ export async function GET(req) {
         }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/donations error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not load donations');
     }
 }

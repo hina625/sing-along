@@ -1,14 +1,21 @@
 import { NextResponse } from 'next/server';
-import { WebhookReceiver } from 'livekit-server-sdk';
+import { WebhookReceiver, RoomServiceClient } from 'livekit-server-sdk';
 import connectDB from '@/lib/connnectDB';
 import recordingModel from '@/lib/recordingModel';
+import roomModel, { HARD_ENDED_REASONS } from '@/lib/roomModel';
+import { isParticipantRevoked } from '@/lib/livekitAuth';
 import { notify } from '@/lib/notify';
 
 /**
  * LiveKit webhook receiver.
  * Configure in LiveKit Cloud → Project Settings → Webhooks:
  *   URL: https://<your-domain>/api/livekit/webhook
- *   Events: egress_started, egress_updated, egress_ended
+ *   Events: egress_started, egress_updated, egress_ended, room_finished,
+ *           room_started, participant_joined
+ *
+ * room_started / participant_joined enforce "End for everyone" against old
+ * tokens: if the room row is hard-ended (host / idle) the LiveKit room is
+ * deleted again; a participant the host removed (kicked) is removed again.
  *
  * Verifies the JWT signature using your project's API key/secret.
  */
@@ -23,7 +30,59 @@ export async function POST(req) {
 
         const body = await req.text();
         const authHeader = req.headers.get('authorization') || '';
-        const event = await receiver.receive(body, authHeader);
+        let event;
+        try {
+            event = await receiver.receive(body, authHeader);
+        } catch {
+            return NextResponse.json({ ok: false, message: 'Invalid signature' }, { status: 401 });
+        }
+
+        if ((event?.event === 'participant_joined' || event?.event === 'room_started') && event.room?.name) {
+            const roomName = event.room.name;
+            const wsUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL;
+            if (!wsUrl) return NextResponse.json({ ok: true }, { status: 200 });
+            const svc = new RoomServiceClient(wsUrl.replace(/^ws/, 'http'), apiKey, apiSecret);
+            await connectDB();
+            const doc = await roomModel.findOne({ room_id: roomName }, { endedAt: 1, endedReason: 1 }).lean();
+            if (doc?.endedAt && HARD_ENDED_REASONS.includes(doc.endedReason)) {
+                try {
+                    await svc.deleteRoom(roomName);
+                } catch (e) {
+                    console.error('webhook: deleteRoom for ended meeting failed', e?.message);
+                }
+                return NextResponse.json({ ok: true, enforced: 'meeting_ended' }, { status: 200 });
+            }
+            const p = event.participant;
+            if (event.event === 'participant_joined' && p?.identity) {
+                // Signed attributes aren't in the webhook; identity-based checks
+                // (user id + server-recorded identities) are enough here.
+                if (await isParticipantRevoked(roomName, p.identity, {})) {
+                    try {
+                        await svc.removeParticipant(roomName, p.identity);
+                    } catch (e) {
+                        console.error('webhook: remove kicked participant failed', e?.message);
+                    }
+                    return NextResponse.json({ ok: true, enforced: 'removed' }, { status: 200 });
+                }
+                // Presence stamp for isLive (never touches the idle clock).
+                await roomModel.updateOne(
+                    { room_id: roomName, endedAt: null },
+                    { $set: { lastSeenAt: new Date() } }
+                ).catch(() => {});
+            }
+            return NextResponse.json({ ok: true }, { status: 200 });
+        }
+
+        // LiveKit tore an (empty) room down. Mark it 'closed' so dashboards stop
+        // counting it as live; a later heartbeat revives it if people rejoin.
+        if (event?.event === 'room_finished' && event.room?.name) {
+            await connectDB();
+            await roomModel.updateOne(
+                { room_id: event.room.name, endedAt: null },
+                { $set: { endedAt: new Date(), endedReason: 'closed' } }
+            );
+            return NextResponse.json({ ok: true }, { status: 200 });
+        }
 
         // Egress events carry an `egressInfo` payload with status + file output details.
         if (event && (event.event === 'egress_ended' || event.event === 'egress_updated' || event.event === 'egress_started')) {
@@ -105,6 +164,6 @@ export async function POST(req) {
         return NextResponse.json({ ok: true }, { status: 200 });
     } catch (error) {
         console.error('LiveKit webhook error:', error);
-        return NextResponse.json({ ok: false, message: error?.message }, { status: 500 });
+        return NextResponse.json({ ok: false, message: 'Webhook processing failed' }, { status: 500 });
     }
 }

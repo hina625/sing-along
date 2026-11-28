@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { auth, clerkClient } from "@clerk/nextjs/server";
+import { clerkClient } from "@clerk/nextjs/server";
+import { getCallerId } from "@/lib/auth";
+import { serverError } from "@/lib/requestGuards";
 import connectDB from "@/lib/connnectDB";
 import workspaceModel from "@/lib/workspaceModel";
 import workspaceMemberModel from "@/lib/workspaceMemberModel";
@@ -11,6 +13,7 @@ import workspaceInvitationModel from "@/lib/workspaceInvitationModel";
  */
 
 async function loadInvite(token) {
+    if (typeof token !== 'string' || !/^[a-f0-9]{16,128}$/i.test(token)) return { error: 'Invitation not found', status: 404 };
     const invite = await workspaceInvitationModel.findOne({ token });
     if (!invite) return { error: 'Invitation not found', status: 404 };
     if (invite.status === 'accepted') return { error: 'This invitation has already been accepted', status: 410 };
@@ -66,34 +69,28 @@ export async function GET(req) {
             inviterName,
         }, { status: 200 });
     } catch (error) {
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        console.error('GET /api/v1/workspace/invite/accept error:', error);
+        return serverError('Could not load invitation');
     }
 }
 
 export async function POST(req) {
     try {
         await connectDB();
-        // Browser callers use the Clerk session cookie. Mobile callers (no
-        // cookie) pass `user_id` in the body — same trust model as the rest
-        // of the /api/v1/workspace/* endpoints. Email-match below still
-        // prevents anyone from accepting an invite that wasn't sent to them.
-        const body = await req.json();
-        const { token, user_id: bodyUserId } = body || {};
-
-        let userId = null;
+        // Identity comes only from the Clerk session: cookie on the web,
+        // `Authorization: Bearer <session JWT>` from the mobile app. A body
+        // `user_id` is accepted for old clients but ignored.
+        let body = {};
         try {
-            const sessionAuth = auth();
-            userId = sessionAuth?.userId || null;
+            body = (await req.json()) || {};
         } catch {
-            // auth() can throw in some edge contexts — fall through to body.
+            body = {};
         }
-        if (!userId && bodyUserId) userId = String(bodyUserId);
+        const { token } = body;
 
+        const userId = getCallerId(req);
         if (!userId) {
-            return NextResponse.json(
-                { success: false, message: 'Sign in required (or pass user_id from a mobile client).' },
-                { status: 401 }
-            );
+            return NextResponse.json({ success: false, message: 'Sign in required' }, { status: 401 });
         }
         if (!token) {
             return NextResponse.json({ success: false, message: 'token required' }, { status: 400 });
@@ -102,13 +99,17 @@ export async function POST(req) {
         const { invite, error, status } = await loadInvite(token);
         if (error) return NextResponse.json({ success: false, message: error }, { status });
 
-        // Email-binding check: caller's primary email must match the invited email.
+        // Email-binding check: the invited address must be one of the caller's
+        // VERIFIED Clerk emails (an unverified address anyone can add to their
+        // account doesn't prove ownership).
         const user = await clerkClient.users.getUser(userId);
-        const userEmails = (user.emailAddresses || []).map((e) => e.emailAddress.toLowerCase());
+        const userEmails = (user.emailAddresses || [])
+            .filter((e) => e?.verification?.status === 'verified')
+            .map((e) => String(e.emailAddress || '').toLowerCase());
         if (!userEmails.includes(invite.email.toLowerCase())) {
             return NextResponse.json({
                 success: false,
-                message: `This invitation was sent to ${invite.email}. Sign in with that email to accept.`,
+                message: `This invitation was sent to ${invite.email}. Sign in with that email address (verified) to accept.`,
             }, { status: 403 });
         }
 
@@ -138,6 +139,6 @@ export async function POST(req) {
         }, { status: 200 });
     } catch (error) {
         console.error('POST /api/v1/workspace/invite/accept error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not accept invitation');
     }
 }

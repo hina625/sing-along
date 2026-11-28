@@ -1460,6 +1460,11 @@ button.cl-formButtonPrimary.cl-button.🔒️.cl-internal-ttumny {
 }
 
 .reaction-emoji {
+  background-color: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  color: inherit !important;
+  line-height: 1 !important;
   width: 36px !important;
   height: 36px !important;
   border-radius: 50% !important;
@@ -1469,6 +1474,11 @@ button.cl-formButtonPrimary.cl-button.🔒️.cl-internal-ttumny {
   font-size: 20px !important;
   cursor: pointer !important;
   transition: all 0.2s !important;
+}
+
+.reaction-emoji:focus-visible {
+  outline: 2px solid #F5C76B !important;
+  outline-offset: 2px !important;
 }
 
 .reaction-emoji:hover {
@@ -5345,15 +5355,19 @@ html.light .hero-cta-wrap .light-ray-container { opacity: 0.45; mix-blend-mode: 
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #F57C00 0%, #ea4335 100%);
-  color: #fff;
+  /* Solid, non-blinking badge: the old opacity blink left it looking faded
+     (especially on small screens). */
+  background: #D92D20;
+  color: #fff !important;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 800;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 10px rgba(245, 124, 0, 0.65);
-  animation: rec-dot-blink 1.6s ease-in-out infinite;
+  border: 2px solid #0B1C47;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  opacity: 1;
 }
 
 .notif-bell-dropdown {
@@ -7724,3 +7738,49 @@ html.light .dashboard-navbar {
 
 /* Public site pages keep pure white cards regardless of workspace-mode tints */
 html.light[data-ws-mode] .home-v2 section .bg-white { background-color: #FFFFFF !important; }
+
+/* Meeting card footer actions (Upcoming + Previous): readable in both themes. */
+.meeting-card-action {
+  display: inline-flex; align-items: center; gap: 0.375rem;
+  font-size: 0.8125rem; font-weight: 600; line-height: 1.25rem;
+  padding: 0.25rem 0.5rem; border-radius: 0.5rem;
+  color: rgba(255, 255, 255, 0.92);
+  transition: background-color .15s, color .15s;
+}
+.meeting-card-action:hover { color: #ffffff; background-color: rgba(255, 255, 255, 0.08); }
+.meeting-card-action:focus-visible { outline: 2px solid #F5C76B; outline-offset: 2px; }
+.meeting-card-action--danger { color: #fca5a5; }
+.meeting-card-action--danger:hover { color: #fecaca; background-color: rgba(239, 68, 68, 0.14); }
+html.light .meeting-card-action { color: #0B1C47 !important; }
+html.light .meeting-card-action:hover { background-color: rgba(11, 28, 71, 0.06); }
+html.light .meeting-card-action--danger { color: #b91c1c !important; }
+html.light .meeting-card-action--danger:hover { background-color: rgba(185, 28, 28, 0.08); }
+
+/* Quick-link pills outside the hero (404 page, Recordings, Donations, …):
+   the dark-theme #ddd text vanished on light surfaces. */
+html.light .hero-quick-link {
+  color: #0B1C47 !important;
+  background: rgba(11, 28, 71, 0.04) !important;
+  border-color: rgba(11, 42, 107, 0.28) !important;
+}
+html.light .hero-quick-link:hover {
+  background: rgba(233, 162, 27, 0.2) !important;
+  border-color: rgba(233, 162, 27, 0.65) !important;
+  color: #0B1C47 !important;
+}
+html.light .hero-quick-link-gold { color: #8a6a14 !important; border-color: rgba(233, 162, 27, 0.6) !important; }
+html.light .hero-quick-link-gold:hover { color: #0B2A6B !important; }
+
+/* Team page role pills — light theme needs dark text on tinted fills. */
+html.light .role-pill--admin  { background-color: #EFE4F8 !important; color: #4A1F73 !important; border-color: rgba(90, 45, 130, 0.45) !important; }
+html.light .role-pill--host   { background-color: #FFF1E2 !important; color: #8A3F00 !important; border-color: rgba(245, 124, 0, 0.45) !important; }
+html.light .role-pill--cohost { background-color: #E3F5F4 !important; color: #0F5E5C !important; border-color: rgba(44, 166, 164, 0.5) !important; }
+html.light .role-pill--member,
+html.light .role-pill--guest  { background-color: #EEF2F8 !important; color: #0B1C47 !important; border-color: rgba(11, 28, 71, 0.2) !important; }
+
+/* Light theme: translucent dark card bodies (bg-background-3/40) rendered as muddy grey,
+   dropping danger-action contrast below WCAG AA. Match the solid bg-background-3 override. */
+html.light .bg-background-3\/40 { background-color: rgba(255, 255, 255, 0.92) !important; border-color: #E2EAF6 !important; }
+/* Light theme: full-height loader was hard-coded black. */
+html.light .app-loader { background-color: #F7F9FC !important; color: #0B1C47 !important; }
+html.light .app-loader .app-loader-label { color: #0B1C47 !important; }

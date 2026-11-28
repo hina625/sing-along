@@ -68,7 +68,8 @@ const DonationsPage = () => {
     if (!user?.id) return;
     setLoading(true);
     try {
-      const params = new URLSearchParams({ host_user_id: user.id, days: '90' });
+      // The server derives the caller from the session; no user id is sent.
+      const params = new URLSearchParams({ days: '90' });
       if (activeWorkspace?._id) params.set('workspace_id', activeWorkspace._id);
       const res = await axios.get(`/api/v1/donations?${params.toString()}`);
       if (res.data?.success) setData(res.data);
@@ -87,8 +88,9 @@ const DonationsPage = () => {
     if (typeof window !== 'undefined' && !window.confirm(`Cancel this ${row.frequency} contribution of $${row.amount}? Future charges will stop.`)) return;
     setCancellingId(row._id);
     try {
+      // Authorised server-side from the session (donor, or donations:manage).
       const res = await axios.delete('/api/v1/donate/recurring', {
-        data: { subscriptionId: row.subscriptionId, donorUserId: user.id },
+        data: { subscriptionId: row.subscriptionId },
       });
       if (res.data?.success) {
         toast({ title: 'Recurring contribution cancelled', description: 'No future charges will be made.' });
@@ -194,7 +196,7 @@ const DonationsPage = () => {
                       <span className={`text-[10px] uppercase tracking-wider px-2 py-1 rounded-full font-bold ${STATUS_BADGE[row.status].cls}`}>
                         {STATUS_BADGE[row.status].label}
                       </span>
-                      {canManage && (
+                      {(canManage || (!!user?.id && row.donorUserId === user.id)) && (
                         <button
                           type="button"
                           onClick={() => cancelRecurring(row)}

@@ -250,9 +250,11 @@ const DashboardPage = () => {
         subline: 'One click to open a gathering with notes, files, whiteboard, recording, and contributions — everything your community needs in one room.',
       }
     : {
+        // Worship-mode rooms have no notes/whiteboard (LiveKitMeeting only
+        // shows those in business/hybrid rooms) — describe what they do get.
         eyebrow: 'Go Live',
         headline: 'Start a meeting',
-        subline: 'One click to open a room with notes, files, whiteboard, and recording — everything your group needs in one place.',
+        subline: 'One click to open a room with lyrics, music, Bible readings, chat, and giving — everything your group needs in one place.',
       };
 
   const welcomeSub = isBusinessWs
@@ -507,7 +509,9 @@ const OnboardingPanel = ({ isBusinessWs, isCommunityWs, freeFeatures, freeTitle 
     {
       icon: <Video size={18} />,
       title: `Start your first ${sessionWord}`,
-      body: 'Tap "Go Live" above to open a room with notes, files, and whiteboard.',
+      body: isBusinessWs || isCommunityWs
+        ? 'Tap "Go Live" above to open a room with notes, files, and whiteboard.'
+        : 'Tap "Go Live" above to open a room with lyrics, music, Bible readings, and chat.',
       href: null,
       cta: null,
     },

@@ -1,13 +1,17 @@
 import { NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import connectDB from '@/lib/connnectDB';
-import roomModel from '@/lib/roomModel';
+import { requireUser, requireMember } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+import { badRequest, isObjectId, serverError } from '@/lib/requestGuards';
+import roomModel, { roomLifecycle, BREAKOUT_CHILD_RE } from '@/lib/roomModel';
 import recordingModel from '@/lib/recordingModel';
 import prayerRequestModel from '@/lib/prayerRequestModel';
 import donationModel from '@/lib/donationModel';
 
 /**
  * Dashboard analytics aggregator.
- * GET /api/v1/dashboard-stats?host_user_id=...&days=30
+ * GET /api/v1/dashboard-stats?workspace_id=...&days=30   (auth required)
  *
  * Returns:
  *   totals:          { sessions, recordings, prayers, donationsCount, donationsAmount }
@@ -19,14 +23,24 @@ import donationModel from '@/lib/donationModel';
  */
 export async function GET(req) {
     try {
-        await connectDB();
-        const { searchParams } = new URL(req.url);
-        const hostUserId = searchParams.get('host_user_id');
-        const workspaceId = searchParams.get('workspace_id');
-        const days = Math.min(Math.max(parseInt(searchParams.get('days') || '30', 10), 7), 90);
+        const { userId, error } = requireUser(req);
+        if (error) return error;
 
-        if (!hostUserId) {
-            return NextResponse.json({ success: false, message: 'host_user_id is required' }, { status: 400 });
+        const { searchParams } = new URL(req.url);
+        // host_user_id is accepted for old clients but ignored — stats are
+        // always for the authenticated caller.
+        const hostUserId = userId;
+        const workspaceId = searchParams.get('workspace_id');
+        const days = Math.min(Math.max(parseInt(searchParams.get('days') || '30', 10) || 30, 7), 90);
+
+        await connectDB();
+
+        let canSeeDonations = true;
+        if (workspaceId) {
+            if (!isObjectId(workspaceId)) return badRequest('Invalid workspace_id');
+            const denied = await requireMember(workspaceId, userId);
+            if (denied) return denied;
+            canSeeDonations = await hasPermission({ workspaceId, userId, resource: 'donations', action: 'view' });
         }
 
         const now = new Date();
@@ -39,30 +53,35 @@ export async function GET(req) {
         const recordingFilter = { hostUserId };
         if (workspaceId) recordingFilter.workspaceId = workspaceId;
 
-        // Donations: scope to workspace when provided, otherwise platform-wide.
-        // Per-host attribution lands when donations capture hostUserId at giving time.
-        const donationMatch = { status: 'succeeded' };
-        if (workspaceId) {
-            const mongooseMod = (await import('mongoose')).default;
-            donationMatch.workspaceId = new mongooseMod.Types.ObjectId(workspaceId);
-        }
-
-        const recentDonationsFilter = { status: 'succeeded', timestamp: { $gte: since } };
-        if (workspaceId) recentDonationsFilter.workspaceId = workspaceId;
+        // Donations: the workspace's gifts when scoped to one, otherwise only
+        // gifts attributed to the caller's own rooms — never platform-wide.
+        const donationScope = workspaceId
+            ? { workspaceId: new mongoose.Types.ObjectId(workspaceId) }
+            : { hostUserId };
+        const donationMatch = { ...donationScope, status: 'succeeded' };
+        const recentDonationsFilter = { ...donationScope, status: 'succeeded', timestamp: { $gte: since } };
 
         // Fire the independent reads in parallel — they don't depend on each
         // other (prayer counts depend on roomIds but we resolve those after).
-        const [rooms, recordings, donationsAgg, recentDonations] = await Promise.all([
+        const [allRooms, recordings, donationsAgg, recentDonations] = await Promise.all([
             roomModel.find(roomFilter).lean(),
             recordingModel.find(recordingFilter).lean(),
-            donationModel.aggregate([
-                { $match: donationMatch },
-                { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' } } },
-            ]),
-            donationModel.find(recentDonationsFilter, { amount: 1, timestamp: 1 }).lean(),
+            canSeeDonations
+                ? donationModel.aggregate([
+                    { $match: donationMatch },
+                    { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' } } },
+                ])
+                : Promise.resolve([]),
+            canSeeDonations
+                ? donationModel.find(recentDonationsFilter, { amount: 1, timestamp: 1 }).lean()
+                : Promise.resolve([]),
         ]);
 
-        const roomIds = rooms.map((r) => r.room_id);
+        // Prayer/notes joins use every room (breakout children included), but
+        // breakout child rooms are not meetings of their own: they never count
+        // as sessions, live rooms, upcoming or history.
+        const roomIds = allRooms.map((r) => r.room_id);
+        const rooms = allRooms.filter((r) => !BREAKOUT_CHILD_RE.test(r.room_id || ''));
 
         // --- Totals
         const totalSessions = rooms.length;
@@ -81,17 +100,14 @@ export async function GET(req) {
         const donationsCount = donationsAgg[0]?.count || 0;
         const donationsAmount = Math.round((donationsAgg[0]?.amount || 0) * 100) / 100;
 
-        // --- Live sessions: started in past, end_time in future.
-        // Note: roomModel.end_time is stored as String. Coerce defensively.
-        const liveCount = rooms.filter((r) => {
-            const start = r.start_time ? new Date(r.start_time) : null;
-            const end = r.end_time ? new Date(r.end_time) : null;
-            return start && end && !isNaN(end.getTime()) && start <= now && end >= now;
-        }).length;
+        // --- Live sessions: same rule as meeting-info (actually started via a
+        // heartbeat, not ended, not a future scheduled slot). Scheduled
+        // meetings nobody joined are never "live".
+        const liveCount = rooms.filter((r) => roomLifecycle(r, now).isLive).length;
 
         // --- Upcoming: scheduled rooms in the future.
         const upcomingRooms = rooms
-            .filter((r) => r.isSchedule && r.scheduleTime && new Date(r.scheduleTime) > now)
+            .filter((r) => !r.endedAt && r.isSchedule && r.scheduleTime && new Date(r.scheduleTime) > now)
             .sort((a, b) => new Date(a.scheduleTime).getTime() - new Date(b.scheduleTime).getTime());
         const upcomingCount = upcomingRooms.length;
         const nextUpcoming = upcomingRooms[0]
@@ -152,6 +168,6 @@ export async function GET(req) {
         }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/dashboard-stats error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return serverError('Could not load dashboard stats');
     }
 }

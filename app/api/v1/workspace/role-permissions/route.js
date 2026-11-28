@@ -4,10 +4,13 @@ import workspaceModel from "@/lib/workspaceModel";
 import workspaceMemberModel from "@/lib/workspaceMemberModel";
 import { mergeWithDefaults, sanitizeRolePermissions } from "@/lib/rolePermissions";
 import { resolveUserPlan } from "@/lib/planLimits";
+import { requireUser, requireMember, forbidden } from "@/lib/auth";
+import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
 
 /**
- * GET   ?workspace_id=...                              read the role × resource matrix
- * PATCH { workspace_id, user_id, rolePermissions }     replace the matrix (admin only)
+ * GET   ?workspace_id=...                    read the role × resource matrix (members only)
+ * PATCH { workspace_id, rolePermissions }    replace the matrix (admin only)
+ * Caller = signed-in user; any `user_id` in the body is ignored.
  *
  * Admins implicitly have every permission, so they're not represented in the
  * stored shape. Stored layout is { [role]: { [resourceKey]: { view, manage } } }.
@@ -20,12 +23,15 @@ async function isAdmin(workspaceId, userId) {
 
 export async function GET(req) {
     try {
-        await connectDB();
+        const { userId, error } = requireUser(req);
+        if (error) return error;
         const { searchParams } = new URL(req.url);
         const workspaceId = searchParams.get('workspace_id');
-        if (!workspaceId) {
-            return NextResponse.json({ success: false, message: 'workspace_id required' }, { status: 400 });
-        }
+        if (!workspaceId) return badRequest('workspace_id required');
+        if (!isObjectId(workspaceId)) return badRequest('Invalid workspace_id');
+        await connectDB();
+        const denied = await requireMember(workspaceId, userId);
+        if (denied) return denied;
         const ws = await workspaceModel.findById(workspaceId).lean();
         if (!ws) {
             return NextResponse.json({ success: false, message: 'Workspace not found' }, { status: 404 });
@@ -33,20 +39,26 @@ export async function GET(req) {
         const rolePermissions = mergeWithDefaults(ws.rolePermissions);
         return NextResponse.json({ success: true, rolePermissions }, { status: 200 });
     } catch (error) {
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        console.error('GET /api/v1/workspace/role-permissions error:', error);
+        return serverError('Could not load permissions');
     }
 }
 
 export async function PATCH(req) {
     try {
+        const { userId, error } = requireUser(req);
+        if (error) return error;
+        let body;
+        try {
+            body = await req.json();
+        } catch {
+            return badRequest('Invalid JSON body');
+        }
+        const { workspace_id, rolePermissions } = body || {};
+        if (!workspace_id || !rolePermissions) return badRequest('workspace_id and rolePermissions required');
+        if (!isObjectId(String(workspace_id))) return badRequest('Invalid workspace_id');
         await connectDB();
-        const { workspace_id, user_id, rolePermissions } = await req.json();
-        if (!workspace_id || !user_id || !rolePermissions) {
-            return NextResponse.json({ success: false, message: 'workspace_id, user_id, rolePermissions required' }, { status: 400 });
-        }
-        if (!(await isAdmin(workspace_id, user_id))) {
-            return NextResponse.json({ success: false, message: 'Forbidden — admin only' }, { status: 403 });
-        }
+        if (!(await isAdmin(workspace_id, userId))) return forbidden('Forbidden — admin only');
 
         // Plan gate: custom role-permission matrix is a Business+ feature.
         // Charged against the workspace owner's plan.
@@ -74,6 +86,7 @@ export async function PATCH(req) {
         }
         return NextResponse.json({ success: true, rolePermissions: safe }, { status: 200 });
     } catch (error) {
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        console.error('PATCH /api/v1/workspace/role-permissions error:', error);
+        return serverError('Could not update permissions');
     }
 }

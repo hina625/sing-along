@@ -2,38 +2,52 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/connnectDB";
 import breakoutSessionModel from "@/lib/breakoutSessionModel";
 import roomModel from "@/lib/roomModel";
+import { getCallerId, requireMember, forbidden, unauthorized } from "@/lib/auth";
+import { requireParticipant, isRoomHostOrCohost } from "@/lib/livekitAuth";
 
 /**
  * Breakout sessions API.
  *
- * POST   { action: 'start', parentRoomId, hostUserId, groups: [{ name }, ...],
+ * Host actions: a host of the parent room (Clerk session / Bearer) or a
+ * promoted co-host (verified X-LiveKit-Token identity for the parent room, or
+ * signed-in `user:<id>`, in room.cohostIdentities). `hostUserId` in
+ * bodies/queries is ignored.
+ *
+ * POST   { action: 'start', parentRoomId, groups: [{ name }, ...],
  *          assignments?: { [userId]: groupIndex } }
  *        Starts a breakout session. Creates child rooms named
- *        `<parentRoomId>-bo-<index>` and inserts shadow `room` rows so
- *        the existing token + role-lookup machinery treats them as legitimate
- *        worship rooms (the host of the parent is also host of every breakout).
- *        Optional `assignments` pre-routes specific users to specific groups —
- *        clients auto-navigate based on this map.
+ *        `<parentRoomId>-bo-<index>` and inserts shadow `room` rows (owned by
+ *        the parent's creator) so the token + role machinery treats them as
+ *        real rooms. Joining a child requires admission to the parent (see
+ *        /api/v1/waiting-room).
  *
- * PATCH  { id, hostUserId, status: 'closed' }
- *        Closes the breakout. Participants in any child room receive
- *        `breakout:close` over the data channel and are sent back to the
- *        parent room.
+ * PATCH  { id, status: 'closed' }                     close the session
+ * PATCH  { id, action: 'assign', userId, groupIndex } force-move a participant
  *
- * PATCH  { id, hostUserId, action: 'assign', userId, groupIndex }
- *        Force-moves a participant. groupIndex 1..N puts them in that group;
- *        0 / null returns them to the parent room. Clients poll the session
- *        and react when their own assignment changes.
- *
- * GET    ?parentRoomId=...                  active session for the room
- * GET    ?host_user_id=...&workspace_id=... history (optional)
+ * GET    ?parentRoomId=...        active session for the room. Participants only:
+ *                                  X-LiveKit-Token for the parent OR one of its
+ *                                  `-bo-N` child rooms, X-Admit-Key for the
+ *                                  parent, or the host session.
+ * GET    ?workspace_id=...        history for a workspace (member with meetings:view)
+ * GET    (signed in, no params)   history of sessions the caller hosted
  */
 
-async function authorizeHost(parentRoomId, hostUserId) {
+async function authorizeHost(parentRoomId, req) {
     const room = await roomModel.findOne({ room_id: parentRoomId }).lean();
     if (!room) return { ok: false, status: 404, message: 'Parent room not found' };
-    if (room.user_id !== hostUserId) return { ok: false, status: 403, message: 'Forbidden — host only' };
-    return { ok: true, room };
+    const role = await isRoomHostOrCohost(room, req);
+    if (!role.ok) {
+        const anon = !role.authenticated;
+        return { ok: false, status: anon ? 401 : 403, message: anon ? 'Sign in required' : 'Forbidden — host only' };
+    }
+    return { ok: true, room, role };
+}
+
+/** True for the parent room itself or one of its `<parent>-bo-<n>` children. */
+function isParentOrChild(tokenRoom, parentRoomId) {
+    if (tokenRoom === parentRoomId) return true;
+    const prefix = `${parentRoomId}-bo-`;
+    return tokenRoom.startsWith(prefix) && /^\d+$/.test(tokenRoom.slice(prefix.length));
 }
 
 export async function GET(req) {
@@ -41,11 +55,14 @@ export async function GET(req) {
         await connectDB();
         const { searchParams } = new URL(req.url);
         const parentRoomId = searchParams.get('parentRoomId');
-        const hostUserId = searchParams.get('host_user_id');
         const workspaceId = searchParams.get('workspace_id');
-        const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 200);
+        const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10) || 50, 200);
 
         if (parentRoomId) {
+            const { response } = await requireParticipant(req, parentRoomId, {
+                matchRoom: (r) => isParentOrChild(r, parentRoomId),
+            });
+            if (response) return response;
             const active = await breakoutSessionModel
                 .findOne({ parentRoomId, status: 'active' })
                 .sort({ openedAt: -1 })
@@ -53,35 +70,44 @@ export async function GET(req) {
             return NextResponse.json({ success: true, session: active || null }, { status: 200 });
         }
 
+        const callerId = getCallerId(req);
+        if (!callerId) {
+            return NextResponse.json({ success: false, message: 'Sign in required' }, { status: 401 });
+        }
         const filter = {};
-        if (hostUserId) filter.hostUserId = hostUserId;
-        if (workspaceId) filter.workspaceId = workspaceId;
-        if (Object.keys(filter).length === 0) {
-            return NextResponse.json({ success: false, message: 'parentRoomId, host_user_id, or workspace_id required' }, { status: 400 });
+        if (workspaceId) {
+            const denied = await requireMember(workspaceId, callerId, 'meetings', 'view');
+            if (denied) return denied;
+            filter.workspaceId = workspaceId;
+        } else {
+            filter.hostUserId = callerId;
         }
         const list = await breakoutSessionModel.find(filter).sort({ openedAt: -1 }).limit(limit).lean();
         return NextResponse.json({ success: true, sessions: list }, { status: 200 });
     } catch (error) {
         console.error('GET /api/v1/breakout error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Could not load breakout rooms' }, { status: 500 });
     }
 }
 
 export async function POST(req) {
     try {
         await connectDB();
-        const body = await req.json();
+        const body = await req.json().catch(() => ({}));
         const { action } = body || {};
 
         if (action === 'start') {
-            const { parentRoomId, hostUserId, groups, assignments } = body;
-            if (!parentRoomId || !hostUserId || !Array.isArray(groups) || groups.length === 0) {
-                return NextResponse.json({ success: false, message: 'parentRoomId, hostUserId, groups required' }, { status: 400 });
+            const { parentRoomId, groups, assignments } = body;
+            if (!parentRoomId || !Array.isArray(groups) || groups.length === 0) {
+                return NextResponse.json({ success: false, message: 'parentRoomId and groups required' }, { status: 400 });
             }
             if (groups.length > 12) {
                 return NextResponse.json({ success: false, message: 'Up to 12 groups per breakout session.' }, { status: 400 });
             }
-            const auth = await authorizeHost(parentRoomId, hostUserId);
+            if (/-bo-\d+$/.test(parentRoomId)) {
+                return NextResponse.json({ success: false, message: 'Breakout rooms cannot have their own breakouts.' }, { status: 400 });
+            }
+            const auth = await authorizeHost(parentRoomId, req);
             if (!auth.ok) return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
 
             // Idempotency: only one active breakout per parent. Return existing if present.
@@ -93,12 +119,13 @@ export async function POST(req) {
             // Build group records with deterministic child room ids.
             const groupRecords = groups.slice(0, 12).map((g, i) => ({
                 index: i + 1,
-                name: (g.name || `Group ${i + 1}`).trim().slice(0, 60),
+                name: (String(g?.name || '').trim() || `Group ${i + 1}`).slice(0, 60),
                 roomId: `${parentRoomId}-bo-${i + 1}`,
             }));
 
-            // Create shadow `room` rows so token + role lookups work for the child rooms.
-            // Same host, same workspace — inherits permissions.
+            // Create shadow `room` rows so token + role lookups work for the child
+            // rooms. Owned by the parent's creator (so the same hosts — creator and
+            // workspace managers — are hosts of every child).
             const planMins = 240; // breakouts piggyback off the parent's plan; cap at 4h
             const childEnd = new Date(Date.now() + planMins * 60 * 1000).toUTCString();
             await Promise.all(
@@ -107,19 +134,24 @@ export async function POST(req) {
                         { room_id: g.roomId },
                         {
                             $setOnInsert: {
-                                user_id: hostUserId,
+                                user_id: auth.room.user_id,
                                 workspaceId: auth.room.workspaceId || null,
                                 mode: auth.room.mode || 'worship',
                                 room_id: g.roomId,
-                                start_time: new Date(),
                                 user_plan: auth.room.user_plan || 'free',
-                                end_time: childEnd,
                                 isSchedule: false,
                                 status: 'private',
                                 description: `Breakout: ${g.name}`,
-                                // Breakouts have no separate host gate — anyone admitted to
-                                // the parent room can move into a child without re-knocking.
+                                // No separate host gate — admission to the parent
+                                // is checked when the participant knocks.
                                 allowAnyone: true,
+                            },
+                            // A re-used child row gets a fresh window.
+                            $set: {
+                                start_time: new Date(),
+                                end_time: childEnd,
+                                endedAt: null,
+                                endedReason: null,
                             },
                         },
                         { upsert: true }
@@ -131,10 +163,10 @@ export async function POST(req) {
             const cleanAssignments = new Map();
             if (assignments && typeof assignments === 'object') {
                 const validIndices = new Set(groupRecords.map((g) => g.index));
-                for (const [uid, idx] of Object.entries(assignments)) {
+                for (const [uid, idx] of Object.entries(assignments).slice(0, 1000)) {
                     const n = Number(idx);
                     if (uid && Number.isFinite(n) && validIndices.has(n)) {
-                        cleanAssignments.set(String(uid), n);
+                        cleanAssignments.set(String(uid).slice(0, 100), n);
                     }
                 }
             }
@@ -142,7 +174,8 @@ export async function POST(req) {
             const created = await breakoutSessionModel.create({
                 parentRoomId,
                 workspaceId: auth.room.workspaceId || null,
-                hostUserId,
+                // Signed-in caller, else (guest co-host) the room owner.
+                hostUserId: auth.role.callerId || auth.room.user_id,
                 groups: groupRecords,
                 assignments: cleanAssignments,
                 status: 'active',
@@ -150,25 +183,26 @@ export async function POST(req) {
             return NextResponse.json({ success: true, session: created }, { status: 201 });
         }
 
-        return NextResponse.json({ success: false, message: `Unknown action: ${action}` }, { status: 400 });
+        return NextResponse.json({ success: false, message: 'Unknown action' }, { status: 400 });
     } catch (error) {
         console.error('POST /api/v1/breakout error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Could not open breakout rooms' }, { status: 500 });
     }
 }
 
 export async function PATCH(req) {
     try {
         await connectDB();
-        const body = await req.json();
-        const { id, hostUserId, action } = body || {};
-        if (!id || !hostUserId) {
-            return NextResponse.json({ success: false, message: 'id and hostUserId required' }, { status: 400 });
+        const body = await req.json().catch(() => ({}));
+        const { id, action } = body || {};
+        if (!id) {
+            return NextResponse.json({ success: false, message: 'id required' }, { status: 400 });
         }
-        const session = await breakoutSessionModel.findById(id);
+        const session = await breakoutSessionModel.findById(id).catch(() => null);
         if (!session) return NextResponse.json({ success: false, message: 'Not found' }, { status: 404 });
-        if (session.hostUserId !== hostUserId) {
-            return NextResponse.json({ success: false, message: 'Forbidden — host only' }, { status: 403 });
+        const auth = await authorizeHost(session.parentRoomId, req);
+        if (!auth.ok) {
+            return auth.status === 401 ? unauthorized() : auth.status === 403 ? forbidden(auth.message) : NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
         }
 
         if (action === 'assign') {
@@ -189,7 +223,7 @@ export async function PATCH(req) {
             if (idx === 0) {
                 session.assignments.delete(String(userId));
             } else {
-                session.assignments.set(String(userId), idx);
+                session.assignments.set(String(userId).slice(0, 100), idx);
             }
             await session.save();
             return NextResponse.json({ success: true, session }, { status: 200 });
@@ -208,6 +242,6 @@ export async function PATCH(req) {
         return NextResponse.json({ success: false, message: 'Unknown PATCH payload' }, { status: 400 });
     } catch (error) {
         console.error('PATCH /api/v1/breakout error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Could not update breakout rooms' }, { status: 500 });
     }
 }

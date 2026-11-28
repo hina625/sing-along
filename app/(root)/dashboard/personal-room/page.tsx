@@ -10,9 +10,7 @@ import { IoMdShareAlt } from 'react-icons/io';
 import { useGetCallById } from '@/hooks/useGetCallById';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
-import { subscriptionContext } from '@/providers/SubscriptionProvider';
 import { WorkspaceContext } from '@/providers/WorkspaceProvider';
-import { planslist } from '@/constants';
 import InvitePeaople from '@/components/InvitePeaople';
 import WhatsAppInvite from '@/components/WhatsAppInvite';
 
@@ -35,7 +33,6 @@ const PersonalRoom = () => {
   const router = useRouter();
   const { user } = useUser();
   const { toast } = useToast();
-  const { subscription } = useContext(subscriptionContext);
   const { activeWorkspace } = useContext(WorkspaceContext);
   const [starting, setStarting] = useState(false);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
@@ -48,19 +45,13 @@ const PersonalRoom = () => {
 
   // Lazily create the personal-room DB row. Used by both "Start Meeting" and
   // the email invite flow (send-invitation looks up the room by room_id).
+  // Start/end times come from the server (plan length) — the creator is the
+  // signed-in session user.
   const ensureRoom = async () => {
     if (!user || call) return;
-    const minutes = (planslist as any)?.[subscription]?.min || 40;
-    const now = new Date();
-    const end_time = new Date(now.getTime() + minutes * 60 * 1000).toUTCString();
     await axios.post('/api/v1/create-room', {
-      user_id: user.id,
       workspaceId: activeWorkspace?._id || null,
       room_id: meetingId,
-      user_plan: subscription,
-      start_time: now.toUTCString(),
-      end_time,
-      scheduleTime: now.toISOString(),
       status: 'private',
     });
   };
@@ -70,6 +61,9 @@ const PersonalRoom = () => {
     setStarting(true);
     try {
       await ensureRoom();
+      // The personal room is reused: every start opens a fresh plan-length
+      // window and clears the previous session's "ended" state.
+      await axios.put(`/api/v1/create-room?room_id=${encodeURIComponent(meetingId)}`, { action: 'start' });
       router.push(`/meeting/${meetingId}?personal=true`);
     } catch (e: any) {
       setStarting(false);
@@ -81,7 +75,11 @@ const PersonalRoom = () => {
   };
 
   const handleAddEmail = () => {
-    const trimmed = email.trim();
+    const trimmed = email.trim().toLowerCase();
+    if (emails.length >= 20) {
+      toast({ title: 'You can invite up to 20 people at a time' });
+      return;
+    }
     if (!trimmed) return;
     if (emails.includes(trimmed)) {
       setEmail('');
@@ -100,14 +98,19 @@ const PersonalRoom = () => {
     setSending(true);
     try {
       await ensureRoom();
-      await axios.post('/api/v1/send-invitation', {
+      const res = await axios.post('/api/v1/send-invitation', {
         emails,
         room_id: meetingId,
-        user_id: user.id,
       });
-      setEmails([]);
-      setIsInviteOpen(false);
-      toast({ title: 'Invitations sent' });
+      const failed: string[] = res.data?.failed || [];
+      if (failed.length) {
+        setEmails(failed);
+        toast({ title: 'Some invitations were not sent', description: res.data?.message });
+      } else {
+        setEmails([]);
+        setIsInviteOpen(false);
+        toast({ title: 'Invitations sent' });
+      }
     } catch (e: any) {
       toast({
         title: 'Could not send invitations',

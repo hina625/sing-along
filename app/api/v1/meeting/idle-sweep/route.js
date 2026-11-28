@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { runIdleSweep } from "@/lib/idleSweep";
+import { safeEqualSecret } from "@/lib/requestGuards";
 
 /**
  * Manual / external trigger for the idle meeting sweep.
@@ -21,15 +22,13 @@ async function handle(req) {
     try {
         const cronSecret = process.env.CRON_SECRET;
         if (!cronSecret) {
-            return NextResponse.json(
-                { success: false, message: 'CRON_SECRET env var is not set — refusing to run' },
-                { status: 500 }
-            );
+            console.error('idle-sweep: CRON_SECRET is not set — refusing to run');
+            return NextResponse.json({ success: false, message: 'Not available' }, { status: 503 });
         }
         const { searchParams } = new URL(req.url);
         const bearer = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
         const secret = searchParams.get('secret') || req.headers.get('x-cron-secret') || bearer;
-        if (secret !== cronSecret) {
+        if (!safeEqualSecret(secret || '', cronSecret)) {
             return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
         }
 
@@ -37,7 +36,7 @@ async function handle(req) {
         return NextResponse.json({ success: true, ...result }, { status: 200 });
     } catch (error) {
         console.error('idle-sweep route error:', error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Idle sweep failed' }, { status: 500 });
     }
 }
 

@@ -1,44 +1,35 @@
-const { NextResponse } = require("next/server")
-import connectDB from '@/lib/connnectDB'
+import { NextResponse } from "next/server";
+import connectDB from '@/lib/connnectDB';
 import subscriptionModel from '@/lib/userModel';
+import { getCallerId } from '@/lib/auth';
 
-export const POST = async () => {
-    await connectDB()
-    return NextResponse.json({message: 'hello world'});
-}
-
+/**
+ * GET /api/v1/subscription
+ * Returns the signed-in caller's own plan. Any `user_id` query param is
+ * accepted for backward compatibility but ignored — the user always comes from
+ * the Clerk session (cookie on web, Bearer token from the app). Signed-out
+ * callers get { plan: 'free' }.
+ */
 export const GET = async (req) => {
-   try {
-    await connectDB()
-    const user_id = new URLSearchParams(req.url.split('?')[1]).get('user_id');
-    const now = new Date();
+    try {
+        const userId = getCallerId(req);
+        if (!userId) return NextResponse.json({ plan: 'free' });
 
+        await connectDB();
+        const subscription = await subscriptionModel.findOne(
+            { user_id: userId },
+            { user_id: 1, subscription: 1, subscribe_start: 1, subscription_expire: 1, billing: 1 },
+        ).lean();
 
-    const alls = await subscriptionModel.find();
-    
-   
-    const subscription = await subscriptionModel.findOne({
-      user_id
-    });
-
-    
-
-    if(!subscription){
+        if (!subscription || (subscription.subscription_expire && new Date() > new Date(subscription.subscription_expire))) {
+            return NextResponse.json({ plan: 'free' });
+        }
         return NextResponse.json({
-            plan: 'free'
-        })
+            plan: subscription.subscription,
+            details: subscription,
+        });
+    } catch (error) {
+        console.error('GET /api/v1/subscription error:', error);
+        return NextResponse.json({ success: false, message: 'Could not load subscription' }, { status: 500 });
     }
-    if(now > new Date(subscription.subscription_expire)){
-        return NextResponse.json({
-            plan: 'free'
-        }) 
-    }
-    return NextResponse.json({
-        plan: subscription.subscription,
-        details: subscription
-    })
-   } catch (error) {
-    return NextResponse.json({success: false,message: error.message},{status: 500})
-   }
-    
-}
+};

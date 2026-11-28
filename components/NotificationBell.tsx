@@ -18,6 +18,11 @@ interface Notification {
 
 const POLL_MS = 30000;
 
+// Only same-site relative paths are rendered as links — never absolute URLs,
+// protocol-relative "//host" or "javascript:" values.
+const isInternalPath = (link: string | null): link is string =>
+  typeof link === 'string' && /^\/(?![/\\])[^\s]*$/.test(link);
+
 const formatRelative = (iso: string) => {
   const t = new Date(iso).getTime();
   const diff = Date.now() - t;
@@ -39,7 +44,7 @@ const NotificationBell = () => {
     if (!user?.id) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/v1/notifications?user_id=${user.id}&limit=20`, { cache: 'no-store' });
+      const res = await fetch(`/api/v1/notifications?limit=20`, { cache: 'no-store' });
       const data = await res.json();
       if (data?.success) {
         setItems(data.notifications || []);
@@ -91,7 +96,7 @@ const NotificationBell = () => {
       await fetch('/api/v1/notifications', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: user.id, markAllRead: true }),
+        body: JSON.stringify({ markAllRead: true }),
       });
     } catch (err) {
       console.error('mark all read failed', err);
@@ -158,7 +163,7 @@ const NotificationBell = () => {
                   if (!n.isRead) markRead(n._id);
                   setOpen(false);
                 };
-                if (n.link) {
+                if (isInternalPath(n.link)) {
                   return (
                     <Link
                       key={n._id}
