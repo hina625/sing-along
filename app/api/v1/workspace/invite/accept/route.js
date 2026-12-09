@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { resolveUserPlan } from "@/lib/planLimits";
 import { clerkClient } from "@clerk/nextjs/server";
 import { getCallerId } from "@/lib/auth";
 import { serverError } from "@/lib/requestGuards";
@@ -46,7 +47,7 @@ export async function GET(req) {
 
         let inviterName = null;
         try {
-            const inviter = await clerkClient.users.getUser(invite.invitedByUserId);
+            const inviter = await (await clerkClient()).users.getUser(invite.invitedByUserId);
             inviterName = `${inviter.firstName || ''} ${inviter.lastName || ''}`.trim()
                 || inviter.emailAddresses?.[0]?.emailAddress
                 || null;
@@ -102,7 +103,7 @@ export async function POST(req) {
         // Email-binding check: the invited address must be one of the caller's
         // VERIFIED Clerk emails (an unverified address anyone can add to their
         // account doesn't prove ownership).
-        const user = await clerkClient.users.getUser(userId);
+        const user = await (await clerkClient()).users.getUser(userId);
         const userEmails = (user.emailAddresses || [])
             .filter((e) => e?.verification?.status === 'verified')
             .map((e) => String(e.emailAddress || '').toLowerCase());
@@ -119,6 +120,17 @@ export async function POST(req) {
             userId,
         });
         if (!existing) {
+            // The invite was sent under the owner's plan at the time; joining
+            // needs the plan to still include it.
+            const owner = await workspaceModel.findById(invite.workspaceId, { ownerUserId: 1 }).lean();
+            const ownerPlan = await resolveUserPlan(owner?.ownerUserId);
+            if (!ownerPlan.memberManagement || (invite.role === 'admin' && !ownerPlan.multipleAdmins)) {
+                return NextResponse.json({
+                    success: false,
+                    code: 'plan_member_management',
+                    message: "This workspace's plan no longer includes adding this member. Ask the workspace owner to upgrade, then accept again.",
+                }, { status: 402 });
+            }
             await workspaceMemberModel.create({
                 workspaceId: invite.workspaceId,
                 userId,

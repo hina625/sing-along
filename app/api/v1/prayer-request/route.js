@@ -13,8 +13,9 @@ import { requireParticipant } from "@/lib/livekitAuth";
  * Modes:
  *   - ?workspace_id=...   → the workspace's requests (prayerRequests:view;
  *                           private ones only with prayerRequests:manage)
- *   - ?roomId=...         → one room's requests (room host sees all; anyone
- *                           else only public ones)
+ *   - ?roomId=...         → one room's requests (room host sees all; people
+ *                           in the meeting / workspace viewers only public
+ *                           ones; anyone else nothing)
  *   - (neither)           → requests across the caller's own personal rooms
  * Optional: visibility ('public'|'private'|'all'), status, prayed_by, limit.
  * `host_user_id` is accepted for old clients but ignored.
@@ -48,7 +49,14 @@ export const GET = async (req) => {
             const room = await roomModel.findOne({ room_id: String(roomId) }).lean();
             if (!room) return NextResponse.json({ success: true, requests: [] }, { status: 200 });
             const host = await isRoomHost(room, userId);
-            if (!host) visibilityCap = 'public';
+            if (!host) {
+                // Only people in the meeting (LiveKit token / admit key) or
+                // workspace members who can view it — a room id alone isn't
+                // enough (personal room ids are the host's user id).
+                const { participant } = await requireParticipant(req, room.room_id, { room, allowViewers: true, allowEnded: true });
+                if (!participant) return NextResponse.json({ success: true, requests: [] }, { status: 200 });
+                visibilityCap = 'public';
+            }
             filter.roomId = room.room_id;
         } else {
             // Personal scope: the caller's own non-workspace rooms.

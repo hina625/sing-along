@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isIdString, isObjectId } from '@/lib/requestGuards';
 import connectDB from "@/lib/connnectDB";
 import breakoutSessionModel from "@/lib/breakoutSessionModel";
 import roomModel from "@/lib/roomModel";
@@ -98,6 +99,7 @@ export async function POST(req) {
 
         if (action === 'start') {
             const { parentRoomId, groups, assignments } = body;
+            if (!isIdString(parentRoomId)) return NextResponse.json({ success: false, message: 'Invalid room id' }, { status: 400 });
             if (!parentRoomId || !Array.isArray(groups) || groups.length === 0) {
                 return NextResponse.json({ success: false, message: 'parentRoomId and groups required' }, { status: 400 });
             }
@@ -126,8 +128,9 @@ export async function POST(req) {
             // Create shadow `room` rows so token + role lookups work for the child
             // rooms. Owned by the parent's creator (so the same hosts — creator and
             // workspace managers — are hosts of every child).
-            const planMins = 240; // breakouts piggyback off the parent's plan; cap at 4h
-            const childEnd = new Date(Date.now() + planMins * 60 * 1000).toUTCString();
+            // Breakouts piggyback off the parent's plan: they end when the parent
+            // would (null = unlimited; idle sweep / closing breakouts ends them).
+            const childEnd = auth.room.end_time || null;
             await Promise.all(
                 groupRecords.map((g) =>
                     roomModel.updateOne(
@@ -195,6 +198,7 @@ export async function PATCH(req) {
         await connectDB();
         const body = await req.json().catch(() => ({}));
         const { id, action } = body || {};
+        if (!isObjectId(id)) return NextResponse.json({ success: false, message: 'Invalid id' }, { status: 400 });
         if (!id) {
             return NextResponse.json({ success: false, message: 'id required' }, { status: 400 });
         }

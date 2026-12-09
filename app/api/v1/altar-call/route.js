@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isIdString, isObjectId } from '@/lib/requestGuards';
 import connectDB from "@/lib/connnectDB";
 import altarCallModel from "@/lib/altarCallModel";
 import roomModel from "@/lib/roomModel";
@@ -96,6 +97,7 @@ export async function POST(req) {
 
         if (action === 'start') {
             const { roomId, type, prompt } = body;
+            if (!isIdString(roomId)) return NextResponse.json({ success: false, message: 'Invalid room id' }, { status: 400 });
             if (!roomId || !type || typeof prompt !== 'string' || !prompt.trim()) {
                 return NextResponse.json({ success: false, message: 'roomId, type, prompt required' }, { status: 400 });
             }
@@ -132,6 +134,7 @@ export async function PATCH(req) {
     try {
         await connectDB();
         const { id, status } = await req.json().catch(() => ({}));
+        if (!isObjectId(id)) return NextResponse.json({ success: false, message: 'Invalid id' }, { status: 400 });
         if (!id || status !== 'closed') {
             return NextResponse.json({ success: false, message: 'id and status=closed required' }, { status: 400 });
         }

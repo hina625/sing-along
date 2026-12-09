@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isWorkspaceAdmin } from "@/lib/permissions";
 import crypto from "crypto";
 import { clerkClient } from "@clerk/nextjs/server";
 import connectDB from "@/lib/connnectDB";
@@ -9,6 +10,7 @@ import sendEmail from "@/lib/sendEmail";
 import { resolveUserPlan } from "@/lib/planLimits";
 import { requireUser } from "@/lib/auth";
 import { badRequest, escapeHtml, isObjectId, serverError } from "@/lib/requestGuards";
+import { SITE_URL } from '@/lib/siteUrl';
 
 /**
  * Caller = signed-in user (Clerk cookie / Bearer). Body/query `user_id` is
@@ -22,15 +24,16 @@ import { badRequest, escapeHtml, isObjectId, serverError } from "@/lib/requestGu
 const ROLES = ['admin', 'host', 'cohost', 'member', 'guest'];
 const INVITE_TTL_DAYS = 7;
 
+// Effective admin: extra admins stop counting when the owner's plan drops
+// below Business (see lib/permissions.js effectiveMembership).
 async function isAdmin(workspaceId, userId) {
     if (!isObjectId(String(workspaceId || ''))) return false;
-    const m = await workspaceMemberModel.findOne({ workspaceId, userId }).lean();
-    return m && m.role === 'admin';
+    return isWorkspaceAdmin(String(workspaceId), userId);
 }
 
 async function findClerkUserByEmail(email) {
     try {
-        const { data } = await clerkClient.users.getUserList({
+        const { data } = await (await clerkClient()).users.getUserList({
             emailAddress: [email],
             limit: 1,
         });
@@ -185,12 +188,12 @@ export async function POST(req) {
             });
         }
 
-        const inviter = await clerkClient.users.getUser(user_id).catch(() => null);
+        const inviter = await (await clerkClient()).users.getUser(user_id).catch(() => null);
         const inviterName = inviter
             ? `${inviter.firstName || ''} ${inviter.lastName || ''}`.trim() || inviter.emailAddresses?.[0]?.emailAddress
             : null;
 
-        const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || '';
+        const baseUrl = SITE_URL;
         const acceptUrl = `${baseUrl}/workspace/invite/${token}`;
         const { text, html } = buildInviteEmail({
             workspaceName: workspace.name,

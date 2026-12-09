@@ -13,6 +13,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { WorkspaceContext } from '@/providers/WorkspaceProvider';
 import InvitePeaople from '@/components/InvitePeaople';
 import WhatsAppInvite from '@/components/WhatsAppInvite';
+import { SITE_URL } from '@/lib/siteUrl';
 
 const Table = ({
   title,
@@ -121,7 +122,7 @@ const PersonalRoom = () => {
     }
   };
 
-  const meetingLink = `${process.env.NEXT_PUBLIC_BASE_URL}/meeting/${meetingId}?personal=true`;
+  const meetingLink = `${SITE_URL}/meeting/${meetingId}?personal=true`;
 
   return (
     <section className="flex size-full flex-col gap-10 text-white">

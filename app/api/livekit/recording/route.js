@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
-import { EgressClient, EncodedFileType, EncodedFileOutput, S3Upload } from 'livekit-server-sdk';
+import { isIdString } from '@/lib/requestGuards';
+import { EgressClient, EncodedFileType, EncodedFileOutput, S3Upload, EncodingOptions, EncodingOptionsPreset } from 'livekit-server-sdk';
 import connectDB from '@/lib/connnectDB';
 import roomModel from '@/lib/roomModel';
 import recordingModel from '@/lib/recordingModel';
-import { canRecord, isRecordingConfigured, resolveBillingUserId } from '@/lib/planLimits';
+import { canRecord, canUpload, isRecordingConfigured, resolveBillingUserId } from '@/lib/planLimits';
 import { getCallerId, requireUser, requireMember, isRoomHost, forbidden } from '@/lib/auth';
 
 /**
@@ -55,6 +56,23 @@ const notConfigured = () => NextResponse.json(
     { success: false, code: 'recording_not_configured', message: "Recording isn't configured on this server yet." },
     { status: 503 }
 );
+
+/**
+ * Recording resolution per plan: SD (480p) on Professional, HD (720p) on
+ * Business, Full HD (1080p) above. Unknown → SD.
+ */
+function recordingEncoding(quality) {
+    if (quality === 'fhd') return EncodingOptionsPreset.H264_1080P_30;
+    if (quality === 'hd') return EncodingOptionsPreset.H264_720P_30;
+    return new EncodingOptions({
+        width: 854,
+        height: 480,
+        framerate: 30,
+        videoBitrate: 1200,
+        audioBitrate: 128,
+        audioFrequency: 44100,
+    });
+}
 
 export async function GET(req) {
     try {
@@ -112,6 +130,9 @@ export async function POST(req) {
 
         const body = await req.json().catch(() => ({}));
         const { action, room, title, egressId } = body || {};
+        if (!isIdString(room) || (egressId !== undefined && egressId !== null && !isIdString(egressId))) {
+            return NextResponse.json({ success: false, message: 'Invalid room' }, { status: 400 });
+        }
 
         if (!action || !room) {
             return NextResponse.json(
@@ -139,6 +160,14 @@ export async function POST(req) {
                     { status: 402 }
                 );
             }
+            // Recordings count toward storage: a full plan can't start another.
+            const storageGuard = await canUpload(billingUserId, 0);
+            if (!storageGuard.allowed) {
+                return NextResponse.json(
+                    { success: false, code: 'plan_storage_full', message: storageGuard.reason },
+                    { status: 402 }
+                );
+            }
             if (!isRecordingConfigured()) return notConfigured();
             const client = getEgressClient();
             if (!client) return notConfigured();
@@ -155,12 +184,14 @@ export async function POST(req) {
             const info = await client.startRoomCompositeEgress(room, {
                 file: buildFileOutput(room),
                 layout: 'speaker',
+                encodingOptions: recordingEncoding(guard.plan?.recordingQuality),
             });
 
             const created = await recordingModel.create({
                 roomId: room,
                 workspaceId: roomDoc.workspaceId || null,
                 hostUserId: callerId,
+                billingUserId,
                 title: (typeof title === 'string' && title.trim() ? title.trim().slice(0, 120) : null)
                     || `Recording ${new Date().toLocaleString()}`,
                 egressId: info.egressId,

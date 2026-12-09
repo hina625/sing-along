@@ -14,6 +14,8 @@ export const subscriptionContext = createContext();
 export const SubcriptionProvider = ({children}) => {
     const [subscription, setSubscription] = useState('free');
     const [details, setdetails] = useState({});
+    // { plan, billing } when the last automatic renewal failed (see GET /api/v1/subscription).
+    const [renewalProblem, setRenewalProblem] = useState(null);
     const { user, isLoaded } = useUser();
 
 
@@ -23,10 +25,11 @@ export const SubcriptionProvider = ({children}) => {
         axios.get(`/api/v1/subscription?user_id=${user?.id}`).then(res => {
             setSubscription(res.data?.plan)
             setdetails(res.data?.details)
+            setRenewalProblem(res.data?.renewalProblem || null)
         });
         
       }, [user, isLoaded]);
-    return <subscriptionContext.Provider value={{subscription,setSubscription,details}}>
+    return <subscriptionContext.Provider value={{subscription,setSubscription,details,renewalProblem}}>
         {children}
     </subscriptionContext.Provider>
 }

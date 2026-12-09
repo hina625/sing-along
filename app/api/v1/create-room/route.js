@@ -7,7 +7,9 @@ import breakoutSessionModel from '@/lib/breakoutSessionModel';
 import messageModel from '@/lib/messageModel';
 import noteModel from '@/lib/noteModel';
 import altarCallModel from '@/lib/altarCallModel';
-import { canStartMeeting, computePlanEndTime, resolveUserPlan, planKeyOf } from '@/lib/planLimits';
+import { canStartMeeting, canUpload, planEndTimeString, resolveUserPlan, planKeyOf, dayKey, resolveBillingUserId } from '@/lib/planLimits';
+import storageObjectModel from '@/lib/storageObjectModel';
+import { parseChatFileUrl } from '@/lib/messageModel';
 import { requirePermission } from '@/lib/permissions';
 import { getCallerId, requireUser, isRoomHost, publicRoom, forbidden } from '@/lib/auth';
 import cloudinary from 'cloudinary';
@@ -168,7 +170,7 @@ export const POST = async (req) => {
             startAt = new Date();
         }
         // Meeting length always comes from the plan — client-sent end_time is ignored.
-        const endAt = computePlanEndTime(plan, startAt);
+        const endAt = planEndTimeString(plan, startAt); // null = unlimited
 
         // Resolve a final mode: explicit param > workspace default > 'worship'.
         let finalMode = VALID_MODES.includes(mode) ? mode : null;
@@ -186,10 +188,23 @@ export const POST = async (req) => {
         if (!img.ok) return NextResponse.json({ success: false, message: img.message }, { status: 400 });
         let imageUrl = null;
         let imagePublicId = null;
+        let imageBytes = 0;
+        // Cover images count toward the storage of whoever pays for the room.
+        const imageBillingUserId = img.value?.startsWith('data:')
+            ? await resolveBillingUserId({ user_id: userId, workspaceId: typeof workspaceId === 'string' && /^[a-f0-9]{24}$/i.test(workspaceId) ? workspaceId : null })
+            : null;
+        if (img.value?.startsWith('data:')) {
+            const approxBytes = Math.floor((img.value.length - img.value.indexOf(',') - 1) * 3 / 4);
+            const storageGuard = await canUpload(imageBillingUserId, approxBytes);
+            if (!storageGuard.allowed) {
+                return NextResponse.json({ success: false, message: storageGuard.reason, code: 'plan_storage_full' }, { status: 402 });
+            }
+        }
         if (img.value) {
             const result = await cloudinary.uploader.upload(img.value, { folder: 'hgsingalong_meetings', resource_type: 'image' });
             imageUrl = result.secure_url;
             imagePublicId = result.public_id;
+            imageBytes = Number(result.bytes) || 0;
         }
 
         // Optional passcode protection set at creation. Only persist a code when
@@ -204,7 +219,7 @@ export const POST = async (req) => {
             room_id: finalRoomId,
             start_time: startAt,
             user_plan: planKeyOf(plan),
-            end_time: endAt.toUTCString(),
+            end_time: endAt,
             isSchedule: scheduled,
             description: cleanText(description, 500),
             scheduleTime: scheduled ? startAt : (scheduleTime && !isNaN(new Date(scheduleTime).getTime()) ? new Date(scheduleTime) : null),
@@ -213,6 +228,17 @@ export const POST = async (req) => {
             passcode: wantsPasscode ? code : null,
             image: { url: imageUrl, public_id: imagePublicId },
         });
+        if (imagePublicId) {
+            await storageObjectModel.create({
+                billingUserId: imageBillingUserId || await resolveBillingUserId(room),
+                kind: 'room_image',
+                roomId: finalRoomId,
+                url: imageUrl,
+                publicId: imagePublicId,
+                resourceType: 'image',
+                bytes: imageBytes,
+            }).catch((e) => console.error('storage ledger write failed', e?.message));
+        }
 
         return NextResponse.json({ success: true, message: "Room Create Successfully", room: withoutPasscode(room) }, { status: 201 });
     } catch (error) {
@@ -293,7 +319,7 @@ export const PUT = async (req) => {
                 const plan = await resolveUserPlan(room.user_id);
                 $set.scheduleTime = parsed.value;
                 $set.start_time = parsed.value;
-                $set.end_time = computePlanEndTime(plan, parsed.value).toUTCString();
+                $set.end_time = planEndTimeString(plan, parsed.value);
                 $set.reminderSent = false;
             }
             const updated = await roomModel.findOneAndUpdate({ room_id }, { $set }, { new: true }).lean();
@@ -302,17 +328,31 @@ export const PUT = async (req) => {
 
         // Start / restart now. The meeting length comes from the host's plan;
         // any client-sent start_time/end_time is ignored.
-        const guard = await canStartMeeting(room.user_id, { excludeRoomId: room_id });
+        // Already running (host re-entering): keep its clock, don't count it again.
+        if (!room.isSchedule && !room.endedAt && (room.lastActivityAt || room.lastSeenAt)
+            && !roomLifecycle(room).hasEnded) {
+            return NextResponse.json({ success: true, room: withoutPasscode(room), running: true }, { status: 200 });
+        }
+        // A room that already ran today is a new meeting when started again:
+        // it isn't excluded from the daily count, and the restart is tallied.
+        const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+        const usedToday = !room.isSchedule && room.start_time && new Date(room.start_time) >= startOfDay
+            && !!(room.lastActivityAt || room.lastSeenAt || room.endedAt);
+        const guard = await canStartMeeting(room.user_id, usedToday ? {} : { excludeRoomId: room_id });
         if (!guard.allowed) {
             return NextResponse.json({ success: false, message: guard.reason }, { status: 402 });
         }
         const now = new Date();
+        const today = dayKey(startOfDay);
+        const restarts = usedToday
+            ? { day: today, count: (room.restarts?.day === today ? room.restarts.count || 0 : 0) + 1 }
+            : (room.restarts?.day === today ? room.restarts : { day: null, count: 0 });
         const updated = await roomModel.findOneAndUpdate(
             { room_id },
             {
                 $set: {
                     start_time: now,
-                    end_time: computePlanEndTime(guard.plan, now).toUTCString(),
+                    end_time: planEndTimeString(guard.plan, now),
                     user_plan: planKeyOf(guard.plan),
                     isSchedule: false,
                     // Fresh session: clear the previous end (personal rooms are
@@ -321,7 +361,12 @@ export const PUT = async (req) => {
                     endedAt: null,
                     endedReason: null,
                     idleWarnedAt: null,
+                    timeWarnedAt: null,
+                    checkinDueAt: null,
+                    checkinPromptedAt: null,
                     lastActivityAt: null,
+                    lastSeenAt: null,
+                    restarts,
                     cohostIdentities: [],
                 },
             },
@@ -357,10 +402,16 @@ export const DELETE = async (req) => {
                 { status: 409 }
             );
         }
+        const childRe = new RegExp(`^${escapeRegExp(room_id)}-bo-\\d+$`);
+        // Collect the room's stored files before the rows that point at them go.
+        const roomIds = { $in: [room_id, childRe] };
+        const [fileMsgs, ledger] = await Promise.all([
+            messageModel.find({ roomId: roomIds, fileUrl: { $ne: null } }, { roomId: 1, fileUrl: 1 }).lean(),
+            storageObjectModel.find({ roomId: roomIds }, { publicId: 1, resourceType: 1 }).lean(),
+        ]);
         await roomModel.deleteOne({ room_id });
         // Rows that are meaningless without the room. Donations, recordings and
         // prayer requests are kept (they stay referenced by room id).
-        const childRe = new RegExp(`^${escapeRegExp(room_id)}-bo-\\d+$`);
         await Promise.all([
             waitingRoomModel.deleteMany({ room_id: { $in: [room_id, childRe] } }),
             breakoutSessionModel.deleteMany({ parentRoomId: room_id }),
@@ -369,9 +420,17 @@ export const DELETE = async (req) => {
             noteModel.deleteMany({ roomId: { $in: [room_id, childRe] } }),
             altarCallModel.deleteMany({ roomId: { $in: [room_id, childRe] } }),
         ].map((p) => p.catch((e) => console.error('DELETE /api/v1/create-room cleanup failed:', e?.message))));
-        if (room.image?.public_id) {
-            cloudinary.uploader.destroy(room.image.public_id).catch(() => {});
+        // Delete the files from Cloudinary too, so they stop costing storage.
+        const toDestroy = new Map();
+        if (room.image?.public_id) toDestroy.set(room.image.public_id, 'image');
+        for (const m of fileMsgs) {
+            const parsed = parseChatFileUrl(m.fileUrl, m.roomId);
+            if (parsed) toDestroy.set(parsed.publicId, parsed.resourceType);
         }
+        for (const o of ledger) if (o.publicId) toDestroy.set(o.publicId, o.resourceType || 'image');
+        await Promise.all([...toDestroy].map(([publicId, resource_type]) =>
+            cloudinary.uploader.destroy(publicId, { resource_type }).catch((e) => console.error('cloudinary destroy failed', publicId, e?.message))));
+        await storageObjectModel.deleteMany({ roomId: roomIds }).catch(() => {});
         return NextResponse.json({ success: true }, { status: 200 });
     } catch (error) {
         console.error('DELETE /api/v1/create-room error:', error);

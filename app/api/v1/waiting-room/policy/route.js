@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isIdString } from '@/lib/requestGuards';
 import connectDB from "@/lib/connnectDB";
 import roomModel from "@/lib/roomModel";
 import waitingRoomModel, { admittedExpiry } from "@/lib/waitingRoomModel";
@@ -38,6 +39,7 @@ export async function POST(req) {
         if (error) return error;
 
         const { room_id, allowAnyone } = await req.json().catch(() => ({}));
+        if (!isIdString(room_id)) return NextResponse.json({ success: false, message: 'Invalid room id' }, { status: 400 });
         if (!room_id || typeof allowAnyone !== 'boolean') {
             return NextResponse.json(
                 { success: false, message: 'room_id and allowAnyone (boolean) are required' },

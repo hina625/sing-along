@@ -1,3 +1,4 @@
+import storageObjectModel from "@/lib/storageObjectModel";
 import { NextResponse } from "next/server";
 import cloudinary from "cloudinary";
 import crypto from "crypto";
@@ -54,7 +55,12 @@ function pickResourceType(mime) {
  */
 export async function POST(req) {
     try {
-        const form = await req.formData();
+        let form;
+        try {
+            form = await req.formData();
+        } catch {
+            return NextResponse.json({ success: false, message: 'Send the file as multipart form data.' }, { status: 400 });
+        }
         const file = form.get('file');
         const roomId = (form.get('roomId') || '').toString();
 
@@ -144,6 +150,16 @@ export async function POST(req) {
 
         // Byte count measured here (server-side), not reported by the client.
         const bytes = Number(uploadResult.bytes) || file.size;
+        // Counts toward storage now, whether or not it is ever posted.
+        await storageObjectModel.create({
+            billingUserId,
+            kind: 'chat',
+            roomId,
+            url: uploadResult.secure_url,
+            publicId: uploadResult.public_id,
+            resourceType: uploadResult.resource_type,
+            bytes,
+        });
         return NextResponse.json({
             success: true,
             file: {

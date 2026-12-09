@@ -54,6 +54,7 @@ interface Stats {
   prayerBreakdown: { pending: number; prayed: number; archived: number };
   sessionsSeries: { date: string; count: number }[];
   donationsSeries: { date: string; amount: number }[];
+  analytics?: boolean;
 }
 
 const DashboardPage = () => {
@@ -370,8 +371,19 @@ const DashboardPage = () => {
       </div>
       )}
 
-      {/* === Charts === */}
-      {!isNewFreeUser && (
+      {/* === Charts (Professional+) === */}
+      {!isNewFreeUser && stats?.analytics === false && (
+        <div className="px-4 max-w-6xl mx-auto w-full">
+          <div className="card-premium p-5 flex flex-col sm:flex-row sm:items-center gap-3" data-testid="analytics-upsell">
+            <div className="flex-1">
+              <h4 className="text-deep-gold font-semibold">Analytics</h4>
+              <p className="text-white/70 text-sm mt-1">Charts of your sessions, requests and contributions are included with Professional and above.</p>
+            </div>
+            <a href="/plans" className="inline-flex items-center justify-center rounded-lg bg-[#E9A21B] px-4 py-2 text-sm font-semibold !text-[#0B2A6B]">See plans</a>
+          </div>
+        </div>
+      )}
+      {!isNewFreeUser && stats?.analytics !== false && (
       <div className="px-4 max-w-6xl mx-auto w-full grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className={`card-premium p-5 ${isBusinessWs ? 'lg:col-span-3' : 'lg:col-span-2'}`}>
           <h4 className="text-deep-gold font-semibold mb-2">Sessions — last 30 days</h4>
@@ -417,7 +429,9 @@ const DashboardPage = () => {
         <div className="card-premium p-5 flex flex-col gap-2">
           <span className="text-xs uppercase tracking-wider text-white/55">Meeting duration</span>
           <span className="text-2xl font-bold">
-            {planslist[subscription]?.min}<span className="text-base text-white/55"> min</span>
+            {planslist[subscription]?.min === 0
+              ? 'Unlimited'
+              : <>{planslist[subscription]?.min ?? 40}<span className="text-base text-white/55"> min</span></>}
           </span>
         </div>
         {subscription !== 'free' && (

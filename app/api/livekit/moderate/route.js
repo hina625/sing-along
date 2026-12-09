@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
+import { isIdString } from '@/lib/requestGuards';
 import { RoomServiceClient, EgressClient, DataPacket_Kind } from 'livekit-server-sdk';
 import connectDB from '@/lib/connnectDB';
 import roomModel from '@/lib/roomModel';
 import recordingModel from '@/lib/recordingModel';
 import { unauthorized, forbidden } from '@/lib/auth';
+import { roomCapFor } from '@/lib/planLimits';
 import { isRoomHostOrCohost, userIdFromIdentity } from '@/lib/livekitAuth';
 import waitingRoomModel, { admittedExpiry } from '@/lib/waitingRoomModel';
 
@@ -54,6 +56,9 @@ export async function POST(req) {
     try {
         const body = await req.json().catch(() => ({}));
         const { action, room, targetIdentity } = body || {};
+        if (!isIdString(room) || (targetIdentity !== undefined && targetIdentity !== null && !isIdString(targetIdentity))) {
+            return NextResponse.json({ error: 'Invalid room or target' }, { status: 400 });
+        }
 
         // 'end' applies to the whole room and has no target participant.
         const requiresTarget = action !== 'end';
@@ -155,6 +160,20 @@ export async function POST(req) {
             case 'promote':
             case 'demote': {
                 const promote = action === 'promote';
+                if (promote) {
+                    // Multi-host (more than one co-host at a time) is a
+                    // Business+ feature; other plans get one co-host.
+                    const roomDoc = await roomModel.findOne({ room_id: room }, { user_id: 1, workspaceId: 1, cohostIdentities: 1 }).lean();
+                    const { plan } = roomDoc ? await roomCapFor(roomDoc) : { plan: null };
+                    const others = (roomDoc?.cohostIdentities || []).filter((id) => id !== targetIdentity);
+                    if (plan && !plan.multiHost && others.length >= 1) {
+                        return NextResponse.json({
+                            success: false,
+                            code: 'plan_multi_host',
+                            message: `The ${plan.title} plan allows one co-host at a time. Remove the current co-host first, or upgrade to Business for more.`,
+                        }, { status: 402 });
+                    }
+                }
                 await svc.updateParticipant(room, targetIdentity, {
                     attributes: { lk_cohost: promote ? '1' : '0' },
                 });

@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.4
-FROM node:18
+# Next 16 needs Node >= 20.9.
+FROM node:22
 
 WORKDIR /app/zoon-clone
 

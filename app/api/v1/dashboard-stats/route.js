@@ -8,6 +8,8 @@ import roomModel, { roomLifecycle, BREAKOUT_CHILD_RE } from '@/lib/roomModel';
 import recordingModel from '@/lib/recordingModel';
 import prayerRequestModel from '@/lib/prayerRequestModel';
 import donationModel from '@/lib/donationModel';
+import workspaceModel from '@/lib/workspaceModel';
+import { resolveUserPlan } from '@/lib/planLimits';
 
 /**
  * Dashboard analytics aggregator.
@@ -20,6 +22,8 @@ import donationModel from '@/lib/donationModel';
  *   prayerBreakdown: { pending, prayed, archived }
  *   sessionsSeries:  [{ date, count }]                 // last N days
  *   donationsSeries: [{ date, amount }]                // last N days
+ *   analytics:       boolean — false on plans without analytics; the
+ *                    breakdown and series then come back empty.
  */
 export async function GET(req) {
     try {
@@ -43,6 +47,14 @@ export async function GET(req) {
             canSeeDonations = await hasPermission({ workspaceId, userId, resource: 'donations', action: 'view' });
         }
 
+        // Charts ("Basic analytics") are a Professional+ feature: the caller's
+        // plan, or the workspace owner's when viewing a workspace.
+        let analytics = !!(await resolveUserPlan(userId)).analytics;
+        if (!analytics && workspaceId) {
+            const ws = await workspaceModel.findById(workspaceId, { ownerUserId: 1 }).lean();
+            if (ws?.ownerUserId) analytics = !!(await resolveUserPlan(ws.ownerUserId)).analytics;
+        }
+
         const now = new Date();
         const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 
@@ -57,7 +69,7 @@ export async function GET(req) {
         // gifts attributed to the caller's own rooms — never platform-wide.
         const donationScope = workspaceId
             ? { workspaceId: new mongoose.Types.ObjectId(workspaceId) }
-            : { hostUserId };
+            : { hostUserId, workspaceId: null };
         const donationMatch = { ...donationScope, status: 'succeeded' };
         const recentDonationsFilter = { ...donationScope, status: 'succeeded', timestamp: { $gte: since } };
 
@@ -161,9 +173,10 @@ export async function GET(req) {
             },
             live: { count: liveCount },
             upcoming: { count: upcomingCount, next: nextUpcoming },
-            prayerBreakdown,
-            sessionsSeries,
-            donationsSeries,
+            analytics,
+            prayerBreakdown: analytics ? prayerBreakdown : { pending: 0, prayed: 0, archived: 0 },
+            sessionsSeries: analytics ? sessionsSeries : [],
+            donationsSeries: analytics ? donationsSeries : [],
             rangeDays: days,
         }, { status: 200 });
     } catch (error) {

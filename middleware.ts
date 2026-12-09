@@ -10,8 +10,8 @@ const protectedRoute = createRouteMatcher([
   '/welcome',
 ]);
 
-const clerkHandler = clerkMiddleware((auth, req) => {
-  if (protectedRoute(req)) auth().protect();
+const clerkHandler = clerkMiddleware(async (auth, req) => {
+  if (protectedRoute(req)) await auth.protect();
 });
 
 // Behind nginx, if `X-Forwarded-Proto` isn't forwarded, Next fills it in as

@@ -11,13 +11,22 @@ import { resolveDonationTarget, cleanDonor } from '@/lib/donationContext';
 import {
     badRequest,
     executeGateway,
+    interpretTransaction,
     isObjectId,
     paymentRateLimit,
-    cardRateLimit,
     serverError,
     validateAmount,
-    validateCard,
+    authorizeNetEndpoint,
 } from '@/lib/requestGuards';
+import {
+    readPaymentInput,
+    sourceRateLimit,
+    paymentTypeFor,
+    createProfileOnCharge,
+    profileFromChargeResponse,
+} from '@/lib/cardPayment';
+import { profileRef } from '@/lib/planRenewal';
+import { cancelGift, manageLink, newManageToken, nextChargeAfter } from '@/lib/giftSync';
 
 function formatDate(date) {
     const year = date.getFullYear();
@@ -29,16 +38,20 @@ function formatDate(date) {
 /**
  * Recurring donations via Authorize.Net ARB (Automated Recurring Billing).
  *
- * POST   { cardNumber, expiryMonth, expiryYear, cvv, amount, email,
- *          firstName, lastName, frequency: 'weekly'|'monthly'|'yearly',
- *          room_id?, workspace_id? }
- *        → creates an ARB subscription that bills indefinitely until cancelled.
+ * POST   { opaqueData: { dataDescriptor, dataValue }, amount, email, firstName,
+ *          lastName, frequency: 'weekly'|'monthly'|'yearly', room_id?, workspace_id? }
+ *        → charges the first gift now (storing the card as an Authorize.Net
+ *          payment profile), then creates an ARB schedule on that profile for
+ *          every later gift, starting one period from today.
  *          Donor = signed-in caller (cookie or Bearer), if any.
+ *          Later charges are recorded by lib/giftSync.js (hourly).
+ *          The donor is emailed a private link to cancel without an account.
  *
  * DELETE { subscriptionId }
- *        → cancels an active subscription. Caller must be signed in and be the
- *          donor recorded on the row, or an admin / donations:manage member of
- *          the donation's workspace. Any body `donorUserId` is ignored.
+ *        → cancels an active schedule. Caller must be signed in and be the
+ *          donor recorded on the row, the recipient host of a personal gift, or
+ *          a donations:manage member of the gift's workspace. Signed-out donors
+ *          use /api/v1/donate/recurring/manage with their email link token.
  */
 
 function getMerchantAuth() {
@@ -56,12 +69,75 @@ function intervalForFrequency(frequency) {
     return { length: 1, unit: APIContracts.ARBSubscriptionUnitEnum.MONTHS };
 }
 
-function nextChargeAfter(frequency, fromDate = new Date()) {
-    const d = new Date(fromDate);
-    if (frequency === 'weekly') d.setDate(d.getDate() + 7);
-    else if (frequency === 'yearly') d.setFullYear(d.getFullYear() + 1);
-    else d.setMonth(d.getMonth() + 1);
-    return d;
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Charge the first gift; with a token, also store the card for the schedule. */
+async function chargeFirstGift({ source, amount, email, frequency }) {
+    const transactionRequest = new APIContracts.TransactionRequestType();
+    transactionRequest.setTransactionType(APIContracts.TransactionTypeEnum.AUTHCAPTURETRANSACTION);
+    transactionRequest.setPayment(paymentTypeFor(source));
+    transactionRequest.setAmount(amount);
+    const order = new APIContracts.OrderType();
+    order.setDescription(`${frequency[0].toUpperCase() + frequency.slice(1)} partnership gift`);
+    transactionRequest.setOrder(order);
+    createProfileOnCharge(transactionRequest, { email, idPrefix: 'g' });
+
+    const createRequest = new APIContracts.CreateTransactionRequest();
+    createRequest.setMerchantAuthentication(getMerchantAuth());
+    createRequest.setTransactionRequest(transactionRequest);
+    const ctrl = new APIControllers.CreateTransactionController(createRequest.getJSON());
+    ctrl.setEnvironment(authorizeNetEndpoint(SDKConstants));
+    const response = await executeGateway(ctrl, APIContracts.CreateTransactionResponse);
+    const result = interpretTransaction(response, APIContracts);
+    return { result, profile: profileFromChargeResponse(ctrl.getResponse?.()) };
+}
+
+/** ARB schedule for every later gift, billed to the stored profile (or, legacy, the card). */
+async function createGiftSchedule({ frequency, amount, startAt, profile, source, firstName, lastName, email }) {
+    const interval = intervalForFrequency(frequency);
+    const intervalObj = new APIContracts.PaymentScheduleType.Interval();
+    intervalObj.setLength(interval.length);
+    intervalObj.setUnit(interval.unit);
+    const schedule = new APIContracts.PaymentScheduleType();
+    schedule.setInterval(intervalObj);
+    schedule.setStartDate(ymd(startAt));
+    schedule.setTotalOccurrences(9999); // ongoing
+    schedule.setTrialOccurrences(0);
+
+    const subscription = new APIContracts.ARBSubscriptionType();
+    subscription.setName(`Singalong ${frequency} gift`);
+    subscription.setPaymentSchedule(schedule);
+    subscription.setAmount(amount);
+    if (profile) {
+        subscription.setProfile(profileRef(profile));
+    } else {
+        subscription.setPayment(paymentTypeFor(source));
+        const billTo = new APIContracts.NameAndAddressType();
+        billTo.setFirstName(firstName);
+        billTo.setLastName(lastName);
+        subscription.setBillTo(billTo);
+        if (email) {
+            const customerData = new APIContracts.CustomerType();
+            customerData.setEmail(email);
+            subscription.setCustomer(customerData);
+        }
+    }
+
+    const createReq = new APIContracts.ARBCreateSubscriptionRequest();
+    createReq.setMerchantAuthentication(getMerchantAuth());
+    createReq.setSubscription(subscription);
+    const ctrl = new APIControllers.ARBCreateSubscriptionController(createReq.getJSON());
+    ctrl.setEnvironment(authorizeNetEndpoint(SDKConstants));
+    try {
+        const response = await executeGateway(ctrl, APIContracts.ARBCreateSubscriptionResponse);
+        if (response?.getMessages?.()?.getResultCode?.() === APIContracts.MessageTypeEnum.OK && response.getSubscriptionId?.()) {
+            return { subscriptionId: String(response.getSubscriptionId()) };
+        }
+        const msg = response?.getMessages?.()?.getMessage?.()?.[0];
+        return { error: msg ? msg.getText() : 'Subscription could not be created' };
+    } catch (gwErr) {
+        return { error: gwErr?.error || 'Subscription could not be created' };
+    }
 }
 
 export async function POST(req) {
@@ -81,85 +157,77 @@ export async function POST(req) {
         }
         const { value: amount, error: amountError } = validateAmount(body?.amount);
         if (amountError) return badRequest(amountError);
-        const { card, error: cardError } = validateCard(body || {});
-        if (cardError) return badRequest(cardError);
-        const cardLimited = cardRateLimit(card);
+        const { source, error: cardError, code: cardCode } = readPaymentInput(body);
+        if (cardError) return NextResponse.json({ success: false, message: cardError, ...(cardCode ? { code: cardCode } : {}) }, { status: 400 });
+        const cardLimited = sourceRateLimit(source);
         if (cardLimited) return cardLimited;
         const { email, firstName, lastName } = cleanDonor(body || {});
 
         const donorUserId = getCallerId(req);
         const target = await resolveDonationTarget(body);
-
-        // ---- Build ARB request ----
-        const interval = intervalForFrequency(frequency);
-        const intervalObj = new APIContracts.PaymentScheduleType.Interval();
-        intervalObj.setLength(interval.length);
-        intervalObj.setUnit(interval.unit);
-
         const today = new Date();
-        const startDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
-        const schedule = new APIContracts.PaymentScheduleType();
-        schedule.setInterval(intervalObj);
-        schedule.setStartDate(startDate);
-        schedule.setTotalOccurrences(9999); // ongoing
-        schedule.setTrialOccurrences(0);
-
-        const creditCard = new APIContracts.CreditCardType();
-        creditCard.setCardNumber(card.number);
-        creditCard.setExpirationDate(card.expiration);
-        creditCard.setCardCode(card.cvv);
-
-        const payment = new APIContracts.PaymentType();
-        payment.setCreditCard(creditCard);
-
-        const billTo = new APIContracts.NameAndAddressType();
-        billTo.setFirstName(firstName);
-        billTo.setLastName(lastName);
-
-        const customerData = new APIContracts.CustomerType();
-        if (email) customerData.setEmail(email);
-
-        const subscription = new APIContracts.ARBSubscriptionType();
-        subscription.setName(`Singalong ${frequency} gift`);
-        subscription.setPaymentSchedule(schedule);
-        subscription.setAmount(amount);
-        subscription.setPayment(payment);
-        subscription.setBillTo(billTo);
-        if (email) subscription.setCustomer(customerData);
-
-        const createReq = new APIContracts.ARBCreateSubscriptionRequest();
-        createReq.setMerchantAuthentication(getMerchantAuth());
-        createReq.setSubscription(subscription);
-
-        const ctrl = new APIControllers.ARBCreateSubscriptionController(createReq.getJSON());
-        ctrl.setEnvironment(SDKConstants.endpoint.production);
-
-        let subscriptionId;
+        // ---- 1. First gift, charged now ----
+        let charged;
         try {
-            const response = await executeGateway(ctrl, APIContracts.ARBCreateSubscriptionResponse);
-            if (response?.getMessages?.()?.getResultCode?.() === APIContracts.MessageTypeEnum.OK && response.getSubscriptionId?.()) {
-                subscriptionId = response.getSubscriptionId();
-            } else {
-                const msg = response?.getMessages?.()?.getMessage?.()?.[0];
-                return NextResponse.json({ success: false, message: msg ? msg.getText() : 'Subscription could not be created' }, { status: 402 });
-            }
+            charged = await chargeFirstGift({ source, amount, email, frequency });
         } catch (gwErr) {
-            console.error('recurring gateway error:', gwErr);
-            return NextResponse.json({ success: false, message: gwErr?.error || 'Subscription failed' }, { status: 502 });
+            console.error('recurring first-gift gateway error:', gwErr);
+            return NextResponse.json({
+                success: false,
+                message: (gwErr?.error || 'We could not reach the payment processor.') + ' Please check your statement before trying again.',
+            }, { status: 502 });
+        }
+        const { result } = charged;
+        if (result.held) {
+            await connectDB();
+            await donationModel.create({
+                transactionId: result.transactionId || null, donorUserId: donorUserId || null,
+                hostUserId: target.hostUserId, workspaceId: target.workspaceId,
+                firstName, lastName, email, amount, method: 'card', status: 'pending',
+            }).catch((e) => console.error('held gift not recorded', e?.message));
+            return NextResponse.json({
+                success: false, held: true,
+                message: 'Your gift is being reviewed by our payment processor, so the recurring schedule was not started. Please don\'t give again; we\'ll email you once it clears.',
+            }, { status: 202 });
+        }
+        if (!result.success) {
+            return NextResponse.json({ success: false, message: result.error || 'The card was declined' }, { status: 402 });
         }
 
-        // ---- Persist ----
+        // ---- 2. Schedule for every later gift ----
+        const nextDate = nextChargeAfter(frequency, today);
+        let scheduleError = null;
+        let subscriptionId = null;
+        if (charged.profile || source.kind === 'card') {
+            const created = await createGiftSchedule({
+                frequency, amount, startAt: nextDate, profile: charged.profile, source, firstName, lastName, email,
+            });
+            subscriptionId = created.subscriptionId || null;
+            scheduleError = created.error || null;
+        } else {
+            scheduleError = 'The card could not be saved for future gifts';
+        }
+        if (!subscriptionId) {
+            console.error('recurring gift: first gift charged but no schedule', { transactionId: result.transactionId, err: scheduleError });
+        }
+
+        // ---- 3. Persist ----
         const receiptToken = crypto.randomBytes(16).toString('hex');
+        const manage = subscriptionId ? newManageToken() : null;
         let created = null;
         try {
             await connectDB();
             created = await donationModel.create({
-                transactionId: null,
+                transactionId: result.transactionId,
                 subscriptionId,
-                isRecurring: true,
-                frequency,
-                nextChargeDate: nextChargeAfter(frequency, today),
+                isRecurring: !!subscriptionId,
+                frequency: subscriptionId ? frequency : null,
+                nextChargeDate: subscriptionId ? nextDate : null,
+                arbStatus: subscriptionId ? 'active' : null,
+                customerProfileId: charged.profile?.customerProfileId || null,
+                paymentProfileId: charged.profile?.paymentProfileId || null,
+                manageTokenHash: manage?.hash || null,
                 donorUserId: donorUserId || null,
                 hostUserId: target.hostUserId,
                 workspaceId: target.workspaceId,
@@ -168,40 +236,44 @@ export async function POST(req) {
                 email,
                 amount,
                 method: 'card',
-                // Authorize.Net charges the first occurrence on/near the start date — but
-                // not synchronously here. Mark as 'pending' until a Silent Post / IPN
-                // confirms the first charge.
-                status: 'pending',
+                status: 'succeeded',
                 receiptToken,
             });
         } catch (dbErr) {
-            console.error('CRITICAL: ARB subscription created but not persisted', { subscriptionId, err: dbErr?.message });
+            console.error('CRITICAL: recurring gift charged but not persisted', { subscriptionId, transactionId: result.transactionId, err: dbErr?.message });
         }
 
-        // Thank-you notification for signed-in donors.
+        const label = frequency[0].toUpperCase() + frequency.slice(1);
         if (donorUserId) {
             await notify({
                 userId: donorUserId,
                 type: 'donation.received',
                 title: '🎉 Partnership Support Received Successfully!',
-                body: `Thank you for partnering with Hallelujah Gospel Globally. ${frequency[0].toUpperCase() + frequency.slice(1)} Partnership Amount: $${amount.toLocaleString()}.`,
+                body: `Thank you for partnering with Hallelujah Gospel Globally. ${subscriptionId ? label + ' ' : ''}Partnership Amount: $${amount.toLocaleString()}.`,
                 link: '/dashboard',
                 icon: '🎉',
             });
         }
 
-        // Send confirmation email to donor.
         if (email) {
             try {
                 const fullName = `${firstName} ${lastName}`.trim();
+                const scheduleNote = subscriptionId
+                    ? `Your next gift of $${amount} will be charged on ${formatDate(nextDate)}, then ${frequency} until you cancel.
+
+To cancel future gifts at any time, open this private link (keep it to yourself):
+${manageLink(manage.token)}`
+                    : 'We could not set up your recurring schedule, so this was a one-time gift. You can set up a recurring gift again on our Donate page.';
                 const message = `🎉 Partnership Support Received Successfully!
 
 Hello ${fullName},
 
 Thank you for partnering with Hallelujah Gospel Globally. Your support and generosity help us continue building meaningful connections and creating a platform that brings people together worldwide.
 
-Partnership Amount: $${amount} (${frequency})
+Partnership Amount: $${amount}${subscriptionId ? ` (${frequency})` : ''}
 Date: ${formatDate(today)}
+
+${scheduleNote}
 
 We truly appreciate your trust and support. Thank you for being part of our journey.
 
@@ -216,12 +288,14 @@ The Hallelujah Gospel Globally Team`;
 
         return NextResponse.json({
             success: true,
+            transactionId: result.transactionId,
             subscriptionId,
             receipt: created ? receiptToken : null,
+            ...(subscriptionId ? {} : { recurringError: 'Your gift went through, but we could not set up the recurring schedule. It was a one-time gift.' }),
             donation: created ? {
                 _id: created._id,
                 subscriptionId,
-                frequency,
+                frequency: subscriptionId ? frequency : null,
                 amount,
                 status: created.status,
                 nextChargeDate: created.nextChargeDate,
@@ -267,7 +341,9 @@ export async function DELETE(req) {
         //     also how anonymous/guest gifts get cancelled), or
         //   - a workspace admin / donations:manage member of the gift's workspace.
         let allowed = !!row.donorUserId && row.donorUserId === userId;
-        if (!allowed && row.hostUserId && row.hostUserId === userId) allowed = true;
+        // Personal-room gifts only: workspace gifts are managed through the
+        // workspace's donations:manage permission (checked below).
+        if (!allowed && !row.workspaceId && row.hostUserId && row.hostUserId === userId) allowed = true;
         if (!allowed && row.workspaceId) {
             allowed = await hasPermission({
                 workspaceId: String(row.workspaceId), userId, resource: 'donations', action: 'manage',
@@ -276,33 +352,12 @@ export async function DELETE(req) {
         if (!allowed) {
             return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
         }
-        if (row.status === 'cancelled') {
-            return NextResponse.json({ success: true, alreadyCancelled: true }, { status: 200 });
+
+        const r = await cancelGift(row);
+        if (!r.ok) {
+            return NextResponse.json({ success: false, message: r.error || 'Cancel failed' }, { status: 502 });
         }
-
-        // ---- Cancel via ARB ----
-        const cancelReq = new APIContracts.ARBCancelSubscriptionRequest();
-        cancelReq.setMerchantAuthentication(getMerchantAuth());
-        cancelReq.setSubscriptionId(row.subscriptionId);
-
-        const ctrl = new APIControllers.ARBCancelSubscriptionController(cancelReq.getJSON());
-        ctrl.setEnvironment(SDKConstants.endpoint.production);
-
-        try {
-            const response = await executeGateway(ctrl, APIContracts.ARBCancelSubscriptionResponse);
-            if (response?.getMessages?.()?.getResultCode?.() !== APIContracts.MessageTypeEnum.OK) {
-                const msg = response?.getMessages?.()?.getMessage?.()?.[0];
-                return NextResponse.json({ success: false, message: msg ? msg.getText() : 'Cancel failed' }, { status: 502 });
-            }
-        } catch (gwErr) {
-            console.error('recurring cancel gateway error:', gwErr);
-            return NextResponse.json({ success: false, message: gwErr?.error || 'Cancel failed' }, { status: 502 });
-        }
-
-        await donationModel.updateOne(
-            { subscriptionId: row.subscriptionId },
-            { status: 'cancelled', cancelledAt: new Date(), nextChargeDate: null }
-        );
+        if (r.already) return NextResponse.json({ success: true, alreadyCancelled: true }, { status: 200 });
 
         return NextResponse.json({ success: true }, { status: 200 });
     } catch (error) {

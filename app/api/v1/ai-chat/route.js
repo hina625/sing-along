@@ -26,9 +26,9 @@ CORE FEATURES
 
 PLANS (pricing summary)
 - Starter (Free): 25 participants, 40-minute meetings, 5 GB storage, chat & announcements, 1 workspace, mobile access.
-- Professional ($12/mo or $99/yr): up to 100 participants, unlimited meeting length, recording (SD), media library, event scheduling, member management, shared notes, basic analytics, custom branding.
-- Business ($29/mo or $290/yr): up to 300 participants, team roles & permissions, advanced analytics, calendar integrations, file sharing, multi-host, HD recording, priority support.
-- Enterprise ($99/mo): unlimited participants, multiple workspaces, white-label branding, API access, SSO, dedicated support, enterprise analytics.
+- Professional ($12 every 30 days or $99/yr): up to 100 participants, unlimited meeting length, recording (SD), media library, event scheduling, member management, shared notes, basic analytics, custom branding.
+- Business ($29 every 30 days or $290/yr): up to 300 participants, team roles & permissions, advanced analytics, calendar integrations, file sharing, multi-host, HD recording.
+- Enterprise ($99/mo, through sales): unlimited participants, multiple workspaces, white-label branding, API access, SSO, dedicated support, enterprise analytics.
 
 COMMON USER FLOWS
 - Sign up via Clerk (Google / email) → land on /dashboard.

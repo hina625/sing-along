@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isIdString } from '@/lib/requestGuards';
 import connectDB from "@/lib/connnectDB";
 import roomModel from "@/lib/roomModel";
 import waitingRoomModel from "@/lib/waitingRoomModel";
@@ -19,6 +20,7 @@ export async function POST(req) {
         if (!room_id || !guestName) {
             return NextResponse.json({ success: false, message: 'room_id and guestName are required' }, { status: 400 });
         }
+        if (!isIdString(room_id)) return NextResponse.json({ success: false, message: 'Invalid room id' }, { status: 400 });
         if (!key) {
             return NextResponse.json({ success: true, ignored: 'admission key required' }, { status: 200 });
         }

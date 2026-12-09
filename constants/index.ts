@@ -84,7 +84,7 @@ export interface Plan {
   hidden?: boolean;
   popular?: boolean;
   features: string[];
-  /** Per-meeting duration cap, in minutes. */
+  /** Per-meeting duration cap, in minutes. 0 = unlimited. */
   min: number;
   saving: number;
   /** Per-meeting participant cap (server-enforced). */
@@ -169,7 +169,7 @@ export const planslist: Record<string, Plan> = {
     bestFor: "Small teams, creators, communities",
     ctaText: "Start Professional",
     popular: true,
-    min: 240,
+    min: 0, // 0 = unlimited duration (idle sweep still ends abandoned rooms)
     saving: 2,
     participantCap: 100,
     meetingsPerDay: 0,
@@ -207,7 +207,7 @@ export const planslist: Record<string, Plan> = {
     yearlyPrice: 290,
     bestFor: "Growing organizations & businesses",
     ctaText: "Upgrade to Business",
-    min: 240,
+    min: 0, // 0 = unlimited duration (idle sweep still ends abandoned rooms)
     saving: 6,
     participantCap: 300,
     meetingsPerDay: 0,
@@ -229,12 +229,9 @@ export const planslist: Record<string, Plan> = {
       "Everything in Professional, plus:",
       "Up to 300 participants",
       "Team roles & permissions",
-      "Task management",
       "Advanced analytics",
       "Calendar integrations",
       "File sharing",
-      "Priority support",
-      "Automation tools",
       "Multiple admins",
     ],
   },
@@ -243,7 +240,7 @@ export const planslist: Record<string, Plan> = {
     title: "Pro (legacy)",
     price: 80,
     hidden: true,
-    min: 480,
+    min: 0, // 0 = unlimited duration (idle sweep still ends abandoned rooms)
     saving: 16,
     participantCap: 1000,
     meetingsPerDay: 0,
@@ -265,8 +262,6 @@ export const planslist: Record<string, Plan> = {
       "Up to 1,000 participants",
       "Full HD streaming + recording",
       "Multi-host control",
-      "Priority support",
-      "API integrations",
     ],
   },
 
@@ -275,7 +270,7 @@ export const planslist: Record<string, Plan> = {
     price: 99,
     bestFor: "Large organizations & networks",
     ctaText: "Contact Sales",
-    min: 480,
+    min: 0, // 0 = unlimited duration (idle sweep still ends abandoned rooms)
     saving: 0,
     participantCap: 10000,
     meetingsPerDay: 0,
@@ -312,7 +307,7 @@ export const planslist: Record<string, Plan> = {
     title: "Business (legacy)",
     price: 29,
     hidden: true,
-    min: 240,
+    min: 0, // 0 = unlimited duration (idle sweep still ends abandoned rooms)
     saving: 6,
     participantCap: 300,
     meetingsPerDay: 0,

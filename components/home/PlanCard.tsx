@@ -52,7 +52,8 @@ const PlanCard = ({ planKey, plan, action }: { planKey: string; plan: Plan; acti
 
       <div className="mt-[1.25rem] flex items-baseline gap-2">
         <span className="text-5xl font-extrabold leading-none text-[#0B1C47]">${plan.price}</span>
-        <span className="text-2xl text-[#0B1C47]">/mo</span>
+        {/* Self-serve plans bill every 30 days; Enterprise is invoiced monthly by sales. */}
+        <span className="text-2xl text-[#0B1C47]">{isEnterprise ? '/mo' : '/30 days'}</span>
         {isEnterprise && <span className="text-xl text-[#0B1C47]">and up</span>}
       </div>
       {plan.yearlyPrice ? <p className="m-0 ml-[1rem] mt-[0.25rem] text-base text-[#2B3A55]">or ${plan.yearlyPrice}/yr</p> : null}

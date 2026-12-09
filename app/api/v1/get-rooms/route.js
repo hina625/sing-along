@@ -1,6 +1,6 @@
 const { NextResponse } = require("next/server")
 import connectDB from '@/lib/connnectDB'
-import roomModel, { roomLifecycle } from '@/lib/roomModel';
+import roomModel, { roomLifecycle, HARD_ENDED_REASONS } from '@/lib/roomModel';
 import { clerkClient } from '@clerk/nextjs/server';
 import { requireUser, requireMember, publicRoom } from '@/lib/auth';
 
@@ -47,11 +47,11 @@ export const GET = async (req) => {
       const userCache = new Map();
       const out = [];
       for (const room of rooms) {
-        if (room.endedAt && ['host', 'idle'].includes(room.endedReason)) continue;
+        if (room.endedAt && HARD_ENDED_REASONS.includes(room.endedReason)) continue;
         let user = userCache.get(room.user_id);
         if (user === undefined) {
           try {
-            const userdetail = await clerkClient.users.getUser(room.user_id);
+            const userdetail = await (await clerkClient()).users.getUser(room.user_id);
             user = {
               avatar: userdetail.imageUrl,
               name: `${userdetail.firstName || ''} ${userdetail.lastName || ''}`.trim(),

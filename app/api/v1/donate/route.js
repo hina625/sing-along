@@ -12,11 +12,11 @@ import {
     executeGateway,
     interpretTransaction,
     paymentRateLimit,
-    cardRateLimit,
     serverError,
     validateAmount,
-    validateCard,
+    authorizeNetEndpoint,
 } from '@/lib/requestGuards';
+import { readPaymentInput, sourceRateLimit, paymentTypeFor } from '@/lib/cardPayment';
 
 function formatDate(date) {
     const year = date.getFullYear();
@@ -27,7 +27,7 @@ function formatDate(date) {
 
 /**
  * POST /api/v1/donate — one-time card gift.
- * Body: { cardNumber, expiryMonth, expiryYear, cvv, amount, email, firstName, lastName,
+ * Body: { opaqueData: { dataDescriptor, dataValue }, amount, email, firstName, lastName,
  *         room_id?, workspace_id? }
  * Donor attribution comes from the Clerk session (cookie or Bearer), never the body.
  */
@@ -45,9 +45,9 @@ export const POST = async (req) => {
 
         const { value: amount, error: amountError } = validateAmount(body?.amount);
         if (amountError) return badRequest(amountError);
-        const { card, error: cardError } = validateCard(body || {});
-        if (cardError) return badRequest(cardError);
-        const cardLimited = cardRateLimit(card);
+        const { source, error: cardError, code: cardCode } = readPaymentInput(body);
+        if (cardError) return NextResponse.json({ success: false, message: cardError, ...(cardCode ? { code: cardCode } : {}) }, { status: 400 });
+        const cardLimited = sourceRateLimit(source);
         if (cardLimited) return cardLimited;
         const { email, firstName, lastName } = cleanDonor(body || {});
 
@@ -58,13 +58,7 @@ export const POST = async (req) => {
         merchantAuthenticationType.setName(process.env.AUTHORIZENET_API_LOGIN_ID);
         merchantAuthenticationType.setTransactionKey(process.env.AUTHORIZENET_TRANSACTION_KEY);
 
-        const creditCard = new APIContracts.CreditCardType();
-        creditCard.setCardNumber(card.number);
-        creditCard.setExpirationDate(card.expiration);
-        creditCard.setCardCode(card.cvv);
-
-        const paymentType = new APIContracts.PaymentType();
-        paymentType.setCreditCard(creditCard);
+        const paymentType = paymentTypeFor(source);
 
         const transactionSetting = new APIContracts.SettingType();
         transactionSetting.setSettingName('recurringBilling');
@@ -83,7 +77,7 @@ export const POST = async (req) => {
         createRequest.setTransactionRequest(transactionRequestType);
 
         const ctrl = new APIControllers.CreateTransactionController(createRequest.getJSON());
-        ctrl.setEnvironment(SDKConstants.endpoint.production);
+        ctrl.setEnvironment(authorizeNetEndpoint(SDKConstants));
 
         let result;
         try {
@@ -92,6 +86,33 @@ export const POST = async (req) => {
         } catch (gwErr) {
             console.error('donate gateway error:', gwErr);
             return NextResponse.json({ success: false, message: gwErr?.error || 'Donation failed' }, { status: 502 });
+        }
+        if (result.held) {
+            // Approved by the bank but held by the merchant's fraud filters: the charge may
+            // still be voided, so record it as pending (excluded from totals) and send no thank-you yet.
+            try {
+                await connectDB();
+                await donationModel.create({
+                    transactionId: result.transactionId,
+                    donorUserId: donorUserId || null,
+                    hostUserId: target.hostUserId,
+                    workspaceId: target.workspaceId,
+                    firstName,
+                    lastName,
+                    email,
+                    amount,
+                    method: 'card',
+                    status: 'pending',
+                });
+            } catch (logErr) {
+                console.error('Held donation logging failed:', logErr?.message, 'transactionId:', result.transactionId);
+            }
+            return NextResponse.json({
+                success: false,
+                held: true,
+                transactionId: result.transactionId,
+                message: result.error,
+            }, { status: 202 });
         }
         if (!result.success) {
             return NextResponse.json({ success: false, message: result.error || 'Card declined' }, { status: 402 });

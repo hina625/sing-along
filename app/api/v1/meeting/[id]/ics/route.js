@@ -1,6 +1,7 @@
 import connectDB from '@/lib/connnectDB';
 import roomModel from '@/lib/roomModel';
 import { icsContent } from '@/lib/calendar';
+import { SITE_URL } from '@/lib/siteUrl';
 
 /**
  * GET /api/v1/meeting/{id}/ics
@@ -13,7 +14,7 @@ import { icsContent } from '@/lib/calendar';
 export async function GET(req, { params }) {
     try {
         await connectDB();
-        const { id } = params || {};
+        const { id } = (await params) || {};
         if (!id) return new Response('room id required', { status: 400 });
 
         const room = await roomModel.findOne({ room_id: id }).lean();
@@ -29,7 +30,7 @@ export async function GET(req, { params }) {
         }
 
         // Compose the meeting URL — falls back to relative path if the env isn't set.
-        const base = process.env.NEXT_PUBLIC_BASE_URL || '';
+        const base = SITE_URL;
         const meetingUrl = `${base.replace(/\/$/, '')}/meeting/${id}`;
 
         const isWorship = (room.mode || 'worship') === 'worship';

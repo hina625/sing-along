@@ -5,7 +5,7 @@ import workspaceMemberModel from "@/lib/workspaceMemberModel";
 import workspaceModel from "@/lib/workspaceModel";
 import { resolveUserPlan } from "@/lib/planLimits";
 import { requireUser, requireMember, forbidden } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, isWorkspaceAdmin } from "@/lib/permissions";
 import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
 
 /**
@@ -22,9 +22,11 @@ import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
 
 const ROLES = ['admin', 'host', 'cohost', 'member', 'guest'];
 
+// Effective admin: extra admins stop counting when the owner's plan drops
+// below Business (see lib/permissions.js effectiveMembership).
 async function isAdmin(workspaceId, userId) {
-    const m = await workspaceMemberModel.findOne({ workspaceId, userId }).lean();
-    return !!m && m.role === 'admin';
+    if (!isObjectId(String(workspaceId || ''))) return false;
+    return isWorkspaceAdmin(String(workspaceId), userId);
 }
 
 const multipleAdminsDenied = (ownerPlan) => NextResponse.json({
@@ -62,7 +64,7 @@ export async function GET(req) {
         let profileMap = new Map();
         if (userIds.length > 0) {
             try {
-                const { data: users } = await clerkClient.users.getUserList({
+                const { data: users } = await (await clerkClient()).users.getUserList({
                     userId: userIds,
                     limit: Math.min(userIds.length, 500),
                 });
@@ -94,53 +96,19 @@ export async function GET(req) {
     }
 }
 
+/**
+ * POST used to add any user id straight into the workspace, with no consent
+ * from that person. People now join only by accepting an invite
+ * (/api/v1/workspace/invite → /api/v1/workspace/invite/accept).
+ */
 export async function POST(req) {
-    try {
-        const { userId, error } = requireUser(req);
-        if (error) return error;
-        const body = await readBody(req);
-        if (!body) return badRequest('Invalid JSON body');
-        const { workspace_id, addUserId, role = 'member' } = body;
-        if (!workspace_id || !addUserId) return badRequest('workspace_id and addUserId required');
-        if (!isObjectId(String(workspace_id))) return badRequest('Invalid workspace_id');
-
-        await connectDB();
-        if (!(await isAdmin(workspace_id, userId))) return forbidden('Forbidden — admin only');
-
-        const ws = await workspaceModel.findById(workspace_id, { ownerUserId: 1 }).lean();
-        if (!ws) return NextResponse.json({ success: false, message: 'Workspace not found' }, { status: 404 });
-
-        // Same plan gates as /workspace/invite: adding teammates is Pro+,
-        // additional admins are Business+ — billed against the owner's plan.
-        const ownerPlan = await resolveUserPlan(ws.ownerUserId);
-        if (!ownerPlan.memberManagement) {
-            return NextResponse.json({
-                success: false,
-                code: 'plan_member_management',
-                message: `Member management is available on Professional and above. This workspace is on the ${ownerPlan.title} plan.`,
-            }, { status: 402 });
-        }
-        const safeRole = ROLES.includes(role) ? role : 'member';
-        if (safeRole === 'admin' && !ownerPlan.multipleAdmins) return multipleAdminsDenied(ownerPlan);
-
-        const target = String(addUserId);
-        try {
-            const m = await workspaceMemberModel.create({
-                workspaceId: workspace_id,
-                userId: target,
-                role: safeRole,
-            });
-            return NextResponse.json({ success: true, member: m }, { status: 201 });
-        } catch (e) {
-            // Duplicate key → already a member; just return current.
-            const existing = await workspaceMemberModel.findOne({ workspaceId: workspace_id, userId: target }).lean();
-            if (!existing) throw e;
-            return NextResponse.json({ success: true, member: existing, alreadyExisted: true }, { status: 200 });
-        }
-    } catch (error) {
-        console.error('POST /api/v1/workspace/members error:', error);
-        return serverError('Could not add member');
-    }
+    const { error } = requireUser(req);
+    if (error) return error;
+    return NextResponse.json({
+        success: false,
+        code: 'use_invite',
+        message: 'Members join by accepting an invite. Send one from the Members page instead.',
+    }, { status: 403 });
 }
 
 export async function PATCH(req) {

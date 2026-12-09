@@ -40,6 +40,19 @@ export async function GET(req) {
         await connectDB();
         const denied = await requireMember(workspaceId, userId, 'songs', 'view');
         if (denied) return denied;
+        // The library is a Professional+ feature of the workspace OWNER's plan;
+        // after a lapse the songs are kept (and can be deleted) but not served.
+        const owner = await workspaceModel.findById(workspaceId, { ownerUserId: 1 }).lean();
+        const ownerPlan = await resolveUserPlan(owner?.ownerUserId);
+        if (!ownerPlan.mediaLibrary) {
+            return NextResponse.json({
+                success: true,
+                songs: [],
+                locked: true,
+                code: 'plan_media_library',
+                message: `The Media Library is available on Professional and above. This workspace is on the ${ownerPlan.title} plan.`,
+            }, { status: 200 });
+        }
         const songs = await songModel
             .find({ workspaceId })
             .sort({ uploadedAt: -1 })
@@ -56,7 +69,12 @@ export async function POST(req) {
     try {
         const { userId, error } = requireUser(req);
         if (error) return error;
-        const form = await req.formData();
+        let form;
+        try {
+            form = await req.formData();
+        } catch {
+            return NextResponse.json({ success: false, message: 'Send the file as multipart form data.' }, { status: 400 });
+        }
         const file = form.get('file');
         const workspaceId = form.get('workspace_id');
         // uploaderUserId form field is accepted for old clients but ignored.

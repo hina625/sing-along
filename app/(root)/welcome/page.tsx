@@ -3,7 +3,7 @@
 import { useUser } from '@clerk/nextjs';
 import axios from 'axios';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useContext, useEffect, useState } from 'react';
+import { Suspense, useContext, useEffect, useState } from 'react';
 import { Mic2, Briefcase, Users, ArrowRight, Check, Sparkles } from 'lucide-react';
 import Loader from '@/components/Loader';
 import { WorkspaceContext } from '@/providers/WorkspaceProvider';
@@ -232,4 +232,11 @@ const WelcomePage = () => {
   );
 };
 
-export default WelcomePage;
+// useSearchParams() needs a Suspense boundary so the page can prerender (Next 15+).
+export default function WelcomeRoute() {
+  return (
+    <Suspense fallback={<Loader />}>
+      <WelcomePage />
+    </Suspense>
+  );
+}

@@ -48,6 +48,15 @@ const livekitSources = uniq([
   livekitHost && `wss://${livekitHost}`,
 ]);
 
+// Accept.js: the card form sends card details straight to Authorize.Net.
+const authorizeNetSources = [
+  'https://js.authorize.net',
+  'https://jstest.authorize.net',
+  'https://api.authorize.net',
+  'https://api2.authorize.net',
+  'https://apitest.authorize.net',
+];
+
 const csp = {
   'default-src': ["'self'"],
   'script-src': uniq([
@@ -62,6 +71,7 @@ const csp = {
     ...clerkSources,
     'https://challenges.cloudflare.com', // Clerk bot protection (Turnstile)
     'https://cdn.jsdelivr.net', // MediaPipe tasks-vision loader
+    ...authorizeNetSources,
   ]),
   'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
   'font-src': ["'self'", 'data:', 'https://fonts.gstatic.com', 'https://esm.sh'], // esm.sh: Excalidraw fonts
@@ -77,9 +87,10 @@ const csp = {
     'https://cdn.jsdelivr.net',
     'https://storage.googleapis.com', // MediaPipe segmentation model
     'https://esm.sh',
+    ...authorizeNetSources,
     isDev && 'ws:',
   ]),
-  'frame-src': uniq(["'self'", 'https://challenges.cloudflare.com', ...clerkSources]),
+  'frame-src': uniq(["'self'", 'https://challenges.cloudflare.com', ...clerkSources, ...authorizeNetSources]),
   'worker-src': ["'self'", 'blob:'],
   'frame-ancestors': ["'self'"],
   'form-action': ["'self'", 'mailto:'],
@@ -121,22 +132,20 @@ const nextConfig = {
       },
     ],
   },
-  eslint:
-  {
-    ignoreDuringBuilds: true
-  },
   // `npx tsc --noEmit` is clean — type errors now fail the build.
   typescript:
   {
     ignoreBuildErrors: false
   },
-  // Enables instrumentation.ts (the in-process idle-meeting sweep). Stable in
-  // Next 15; on 14.x it's behind this experimental flag.
-  experimental:
-  {
-    instrumentationHook: true,
-    // Helps routes/RSC keep these server-only packages out of the bundle.
-    serverComponentsExternalPackages: ['mongoose', 'livekit-server-sdk']
+  // Keep these server-only packages out of the bundle (they're required at
+  // runtime instead). instrumentation.ts is stable since Next 15, so the old
+  // `experimental.instrumentationHook` flag is gone.
+  serverExternalPackages: ['mongoose', 'livekit-server-sdk'],
+  experimental: {
+    // With middleware present Next buffers request bodies, 10 MB by default.
+    // Song uploads allow 50 MB (chat files 25 MB); nginx client_max_body_size
+    // must allow the same.
+    proxyClientMaxBodySize: '55mb',
   },
   async headers() {
     return [
@@ -150,9 +159,9 @@ const nextConfig = {
   },
   // The instrumentation hook pulls in lib/idleSweep.js (→ mongoose +
   // livekit-server-sdk), which reference Node built-ins (os, node:crypto) that
-  // webpack can't bundle. serverComponentsExternalPackages doesn't reach the
-  // instrumentation compile pass on Next 14, so externalize them here for the
-  // server build — webpack then leaves them as runtime require()s.
+  // webpack can't bundle. serverExternalPackages didn't reach the instrumentation
+  // compile pass on Next 14; kept as a belt-and-braces guard for the webpack
+  // server build (dev/build run with --webpack) — webpack then leaves them as runtime require()s.
   webpack: (config, { isServer }) => {
     if (isServer) {
       config.externals = [...(config.externals || []), 'mongoose', 'livekit-server-sdk'];

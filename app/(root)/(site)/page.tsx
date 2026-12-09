@@ -7,7 +7,6 @@ import {
   CalendarDays,
   Check,
   CheckSquare,
-  ChevronRight,
   ClipboardList,
   Cloud,
   FileText,
@@ -72,6 +71,7 @@ import HomeNavbar from '@/components/home/HomeNavbar';
 import HomeFooter from '@/components/home/HomeFooter';
 import PlanCard, { PlanButton } from '@/components/home/PlanCard';
 import { Eyebrow, Gold, GoldDefs, IconTile, SectionTitle, Swoosh, homeFont } from '@/components/home/HomeShared';
+import { SITE_URL } from '@/lib/siteUrl';
 
 const sectionBg = 'relative overflow-hidden bg-[#F5F8FD]'
 
@@ -118,7 +118,7 @@ const whyItems = [
 
 const featureGroups = [
   { title: 'Meetings & Events', image: '/images/home/feature-1.webp', icon: Video, features: ['HD Video Calls', 'Screen Sharing', 'Live Chat', 'Session Recording'] },
-  { title: 'Collaboration Tools', image: '/images/home/feature-2.webp', icon: Users, features: ['Shared Notes', 'Task Management', 'Team Spaces', 'File Sharing'] },
+  { title: 'Collaboration Tools', image: '/images/home/feature-2.webp', icon: Users, features: ['Shared Notes', 'Breakout Rooms', 'Team Spaces', 'File Sharing'] },
   { title: 'Community Engagement', image: '/images/home/feature-3.webp', icon: Users, features: ['Member Access', 'Announcements', 'Event Scheduling', 'Discussions'] },
   { title: 'Content & Media', image: '/images/home/feature-4.webp', icon: Layers, features: ['Media Library', 'Live Broadcasts', 'Shared Resources', 'Content Management'] },
 ]
@@ -176,7 +176,7 @@ const pricingPerks = [
   { label: 'Secure & Encrypted', icon: ShieldCheck },
   { label: 'Unlimited Meetings', icon: InfinityIcon },
   { label: 'Cloud or Private Servers', icon: Cloud },
-  { label: 'Priority Support', icon: Headphones },
+  { label: 'Email Support', icon: Headphones },
   { label: 'Enterprise Ready', icon: Settings },
 ]
 
@@ -295,7 +295,7 @@ const HomePage = () => {
   const handleCopy = async () => {
     try {
 
-      await navigator.clipboard.writeText(`${process.env.NEXT_PUBLIC_BASE_URL}`);
+      await navigator.clipboard.writeText(SITE_URL);
       toast({
         title: "Copy Successfully"
 
@@ -337,7 +337,7 @@ const HomePage = () => {
   // "Share Now": native share sheet where available, otherwise copy the site
   // URL to the clipboard and confirm with a toast.
   const handleShareNow = async () => {
-    const url = process.env.NEXT_PUBLIC_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : '')
+    const url = SITE_URL
     const shareData = {
       title: 'SingAlong Connect',
       text: 'Meet, worship and collaborate together on SingAlong Connect.',
@@ -865,51 +865,51 @@ const HomePage = () => {
       >
         <div className='flex items-center gap-4 justify-center'>
           <EmailShareButton
-            url={`${process.env.NEXT_PUBLIC_BASE_URL}`}
+            url={SITE_URL}
 
           >
             <EmailIcon size={40} round={true} />
           </EmailShareButton>
           <FacebookShareButton
-            url={`${process.env.NEXT_PUBLIC_BASE_URL}`}
+            url={SITE_URL}
 
           >
             <FacebookIcon size={40} round={true} />
           </FacebookShareButton>
 
           <WhatsappShareButton
-            url={`${process.env.NEXT_PUBLIC_BASE_URL}`}
+            url={SITE_URL}
 
           >
             <WhatsappIcon size={40} round={true} />
           </WhatsappShareButton>
           <InstapaperShareButton
-            url={`${process.env.NEXT_PUBLIC_BASE_URL}`}
+            url={SITE_URL}
 
           >
             <InstapaperIcon size={40} round={true} />
           </InstapaperShareButton>
           <TwitterShareButton
-            url={`${process.env.NEXT_PUBLIC_BASE_URL}`}
+            url={SITE_URL}
 
           >
             <TwitterIcon size={40} round={true} />
           </TwitterShareButton>
           <TelegramShareButton
-            url={`${process.env.NEXT_PUBLIC_BASE_URL}`}
+            url={SITE_URL}
 
           >
             <TelegramIcon size={40} round={true} />
           </TelegramShareButton>
           <LinkedinShareButton
-            url={`${process.env.NEXT_PUBLIC_BASE_URL}`}
+            url={SITE_URL}
 
           >
             <LinkedinIcon size={40} round={true} />
           </LinkedinShareButton>
         </div>
         <div className='py-4 px-2 w-full rounded-md border border-gray-100 flex items-center bg-gray-200' aria-readonly>
-          <input value={`${process.env.NEXT_PUBLIC_BASE_URL}`} className='text-gray-500 outline-none border-none bg-transparent w-full' />
+          <input value={SITE_URL} className='text-gray-500 outline-none border-none bg-transparent w-full' />
           <button className='text-gray-800 bg-none outline-none border-none' onClick={handleCopy}><MdOutlineContentCopy /></button>
         </div>
       </MeetingModal>

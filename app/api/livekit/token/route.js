@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import connectDB from '@/lib/connnectDB';
 import roomModel, { BREAKOUT_CHILD_RE, HARD_ENDED_REASONS, roomLifecycle } from '@/lib/roomModel';
 import waitingRoomModel from '@/lib/waitingRoomModel';
-import { canJoinRoom, canStartMeeting } from '@/lib/planLimits';
+import { canJoinRoom, canStartMeeting, roomCapFor, ensureLiveKitRoom } from '@/lib/planLimits';
 import { isUserKickedFromRoom } from '@/lib/livekitAuth';
 import { getCallerId, isRoomHost } from '@/lib/auth';
 
@@ -31,18 +31,19 @@ import { getCallerId, isRoomHost } from '@/lib/auth';
  * Lifecycle / plan enforcement:
  *   - Non-hosts are refused (410 meeting_ended) once the room's effective end
  *     (roomLifecycle: plan window / host end / idle end) has passed.
- *   - The FIRST host join of a scheduled room that hasn't started yet runs the
+ *   - The FIRST join (host or guest) of a scheduled room that hasn't started yet runs the
  *     plan's daily-meeting cap (canStartMeeting, excluding this room) — 402
  *     plan_limit — so scheduling can't be used to dodge the free-plan cap.
  *   - Participants the host removed (kicked) are refused (403 removed_by_host).
  *   - Token TTL = remaining meeting time + 15 min (min 15 min, max 8h15m;
- *     4h when the room has no usable end time).
+ *     the max when the room has no end time, so the token outlives the
+ *     4-hour "still here?" check-in instead of expiring right at it).
  *   - The waiting-room entry id is stamped into the `lk_wr` attribute so a kick
  *     can revoke that admission.
  */
 const TTL_BUFFER_SEC = 15 * 60;
 const TTL_MAX_SEC = 8 * 3600 + TTL_BUFFER_SEC;
-const TTL_DEFAULT_SEC = 4 * 3600;
+const TTL_DEFAULT_SEC = TTL_MAX_SEC;
 export async function GET(req) {
   const sp = req.nextUrl.searchParams;
   const room = sp.get('room');
@@ -67,7 +68,7 @@ export async function GET(req) {
       { room_id: room },
       {
         user_id: 1, workspaceId: 1, allowAnyone: 1, passcodeEnabled: 1, endedAt: 1, endedReason: 1,
-        start_time: 1, end_time: 1, isSchedule: 1, scheduleTime: 1, lastActivityAt: 1,
+        start_time: 1, end_time: 1, isSchedule: 1, scheduleTime: 1, lastActivityAt: 1, lastSeenAt: 1,
       }
     ).lean();
     if (!roomDoc) {
@@ -93,11 +94,16 @@ export async function GET(req) {
     }
 
     // Scheduled room starting for the first time: enforce the owner's daily
-    // meeting cap now (creation of scheduled rooms is not counted).
-    if (isHost && !isBreakoutChild && roomDoc.isSchedule && !roomDoc.lastActivityAt && !lifecycle.isScheduledForFuture) {
+    // meeting cap now (creation of scheduled rooms is not counted). This runs
+    // for whoever joins first — a guest arriving before the host must not
+    // start an over-limit meeting either.
+    if (!isBreakoutChild && roomDoc.isSchedule && !roomDoc.lastActivityAt && !roomDoc.lastSeenAt && !lifecycle.isScheduledForFuture) {
       const guard = await canStartMeeting(roomDoc.user_id, { excludeRoomId: room });
       if (!guard.allowed) {
-        return NextResponse.json({ error: guard.reason, code: 'plan_limit' }, { status: 402 });
+        return NextResponse.json({
+          error: isHost ? guard.reason : "This meeting can't start: the host has reached their plan's meetings-per-day limit.",
+          code: 'plan_limit',
+        }, { status: 402 });
       }
     }
 
@@ -112,10 +118,14 @@ export async function GET(req) {
       const capGuard = await canJoinRoom(room);
       if (!capGuard.allowed) {
         return NextResponse.json(
-          { error: capGuard.reason, code: 'plan_capacity' },
-          { status: 402 }
+          { error: capGuard.reason, code: capGuard.unavailable ? 'capacity_unknown' : 'plan_capacity' },
+          { status: capGuard.unavailable ? 503 : 402 }
         );
       }
+    }
+    if (!isBreakoutChild) {
+      const { cap } = await roomCapFor(roomDoc);
+      await ensureLiveKitRoom(room, cap);
     }
 
     let entry = null;

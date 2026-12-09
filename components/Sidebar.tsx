@@ -124,7 +124,7 @@ const Sidebar = () => {
             <span className="text-[10px] uppercase tracking-wider text-white/45">Plan</span>
             {/* Display name from planslist (DB key 'free' -> "Starter"), same as MobileNav. */}
             <h4 className="text-white font-semibold text-sm truncate">{viewerPlan.title}</h4>
-            <p className="text-white/55 text-[11px]">{viewerPlan.price ? `$${viewerPlan.price}/month` : 'Free'}</p>
+            <p className="text-white/55 text-[11px]">{viewerPlan.price ? `$${viewerPlan.price}/30 days` : 'Free'}</p>
           </div>
           {subscription === 'free' && (
             <Link

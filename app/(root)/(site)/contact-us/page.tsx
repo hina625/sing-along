@@ -64,7 +64,7 @@ const ContactUsPage = () => {
                   </div>
                   <div>
                     <label htmlFor="contact-email" className={labelCls}>Email Address</label>
-                    <input className={fieldCls} type="email" placeholder="example@gmail.com" id="contact-email" name="email" required minLength={10} />
+                    <input className={fieldCls} type="email" placeholder="example@gmail.com" id="contact-email" name="email" required />
                   </div>
                 </div>
 

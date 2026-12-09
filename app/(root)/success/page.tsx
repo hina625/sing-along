@@ -11,10 +11,11 @@ import { getPlan } from '@/constants'
 export const dynamic = 'force-dynamic'
 
 interface SuccessPageProps {
-  searchParams: {
+  // A Promise since Next 15.
+  searchParams: Promise<{
     type?: string
     receipt?: string
-  }
+  }>
 }
 
 // Receipts are shown for a limited time after the purchase so an old /success
@@ -44,7 +45,7 @@ async function loadReceipt(type: string | undefined, token: string | undefined):
         kind: 'plan',
         planTitle: getPlan(sub.subscription).title,
         amount: Number(sub.last_amount) || 0,
-        billing: sub.billing === 'yearly' ? 'yearly' : 'monthly',
+        billing: sub.billing === 'yearly' ? 'yearly' : 'every 30 days',
         date: paidAt,
         expires: sub.subscription_expire ? new Date(sub.subscription_expire) : null,
       }
@@ -66,7 +67,8 @@ async function loadReceipt(type: string | undefined, token: string | undefined):
   }
 }
 
-const SuccessPage = async ({ searchParams }: SuccessPageProps) => {
+const SuccessPage = async (props: SuccessPageProps) => {
+  const searchParams = await props.searchParams
   const type = searchParams?.type === 'plan' ? 'plan' : 'donation'
   const receipt = await loadReceipt(type, searchParams?.receipt)
 

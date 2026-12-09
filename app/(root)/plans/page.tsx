@@ -18,7 +18,7 @@ const pricingPerks = [
     { label: 'Secure & Encrypted', icon: ShieldCheck },
     { label: 'Unlimited Meetings', icon: InfinityIcon },
     { label: 'Cloud or Private Servers', icon: Cloud },
-    { label: 'Priority Support', icon: Headphones },
+    { label: 'Email Support', icon: Headphones },
     { label: 'Enterprise Ready', icon: Settings },
 ];
 
@@ -92,7 +92,7 @@ const PlansPage = () => {
                     </div>
 
                     <div className="mt-[3rem] text-center">
-                        <p className="m-0 mb-[0.5rem] text-base text-[#2B3A55]">Priority support is included with the Business plan. Questions?</p>
+                        <p className="m-0 mb-[0.5rem] text-base text-[#2B3A55]">Questions about which plan fits? We&apos;re happy to help.</p>
                         <a href="/contact-us" className="inline-flex items-center gap-2 border-b-2 border-[#DCE6F4] pb-1 text-lg font-semibold !text-[#0B2A6B] hover:border-[#E9A21B]">
                             Contact us <ArrowRight size={20} className="text-[#E9A21B]" />
                         </a>

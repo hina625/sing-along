@@ -2629,6 +2629,52 @@ const GoogleMeetBottomBar = ({
 
   const micEnabled = localParticipant.isMicrophoneEnabled;
   const camEnabled = localParticipant.isCameraEnabled;
+
+  // Music mode (per person, off by default, remembered on this device):
+  // turns off echo cancellation / noise suppression / auto gain, which are
+  // tuned for speech and cut sustained notes and instruments, and sends
+  // high-quality stereo. Needs headphones, or others hear themselves echo.
+  const [micMusicMode, setMicMusicMode] = useState(false);
+  const micDeviceRef = useRef<string | undefined>(undefined);
+  const micCapture = useCallback((music: boolean) => ({
+    ...(micDeviceRef.current ? { deviceId: micDeviceRef.current } : {}),
+    echoCancellation: !music,
+    noiseSuppression: !music,
+    autoGainControl: !music,
+    ...(music ? { channelCount: 2 } : {}),
+  }), []);
+  const micPublish = (music: boolean) => (music
+    ? { audioPreset: AudioPresets.musicHighQualityStereo, dtx: false, red: true, forceStereo: true }
+    : {});
+  // Re-create the mic track with the new settings (constraints like echo
+  // cancellation can't be changed reliably on a live track). Keeps mute state.
+  const applyMicSettings = useCallback(async (music: boolean) => {
+    const pub = localParticipant.getTrackPublication(Track.Source.Microphone);
+    const wasOn = localParticipant.isMicrophoneEnabled;
+    if (!pub?.track) return; // nothing published yet: used on the next unmute
+    await localParticipant.unpublishTrack(pub.track as LocalAudioTrack, true);
+    await localParticipant.setMicrophoneEnabled(true, micCapture(music), micPublish(music));
+    if (!wasOn) await localParticipant.setMicrophoneEnabled(false);
+  }, [localParticipant, micCapture]);
+  const toggleMusicMode = async () => {
+    const next = !micMusicMode;
+    setMicMusicMode(next);
+    try { localStorage.setItem('hg_mic_music_mode', next ? '1' : '0'); } catch { /* private mode */ }
+    try {
+      await applyMicSettings(next);
+    } catch (e: any) {
+      toast({ title: 'Could not change microphone settings', description: e?.message || 'Please try again.', variant: 'destructive' });
+    }
+  };
+  useEffect(() => {
+    let saved = false;
+    try { saved = localStorage.getItem('hg_mic_music_mode') === '1'; } catch { /* ignore */ }
+    if (!saved) return;
+    setMicMusicMode(true);
+    applyMicSettings(true).catch(() => {});
+    // Once, after joining.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const sharing = localParticipant.isScreenShareEnabled;
 
   useEffect(() => {
@@ -2875,7 +2921,7 @@ const GoogleMeetBottomBar = ({
               className="meet-split-button-main"
               title={micEnabled ? 'Turn off microphone' : 'Turn on microphone'}
               aria-pressed={micEnabled}
-              onClick={() => localParticipant.setMicrophoneEnabled(!micEnabled)}
+              onClick={() => localParticipant.setMicrophoneEnabled(!micEnabled, micCapture(micMusicMode), micPublish(micMusicMode))}
             >
               {micEnabled ? <Mic /> : <MicOff />}
             </button>
@@ -2901,11 +2947,30 @@ const GoogleMeetBottomBar = ({
                   <DropdownMenuItem 
                     key={mic.deviceId || mic.label} 
                     className="meet-dropdown-item"
-                    onClick={() => localParticipant.setMicrophoneEnabled(true, { deviceId: mic.deviceId })}
+                    onClick={() => {
+                      micDeviceRef.current = mic.deviceId;
+                      localParticipant.setMicrophoneEnabled(true, micCapture(micMusicMode), micPublish(micMusicMode));
+                    }}
                   >
                     <Mic className="shrink-0" /> <span className="truncate">{mic.label || 'Microphone'}</span>
                   </DropdownMenuItem>
                 ))}
+                <DropdownMenuSeparator className="bg-white/10" />
+                <DropdownMenuItem
+                  className="meet-dropdown-item"
+                  data-testid="mic-music-mode"
+                  role="menuitemcheckbox"
+                  aria-checked={micMusicMode}
+                  onSelect={(e) => e.preventDefault()}
+                  onClick={toggleMusicMode}
+                >
+                  <Music className="shrink-0" />
+                  <span className="flex-1">
+                    <span className="block">Music mode (use headphones)</span>
+                    <span className="block text-xs text-[#9aa0a6]">For singing and instruments. Turns off echo and noise filtering.</span>
+                  </span>
+                  <span aria-hidden className={`ml-2 text-xs font-semibold ${micMusicMode ? 'text-green-400' : 'text-[#9aa0a6]'}`}>{micMusicMode ? 'On' : 'Off'}</span>
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -3675,6 +3740,114 @@ const MeetingIdleGuard = ({ room, token }: { room: string; token: string }) => {
   return null;
 };
 
+/**
+ * Meeting length (server-driven, see lib/idleSweep.js):
+ * - `time:warning` (topic 'time'): the plan's time limit is near (free = 40
+ *   min). Everyone sees a banner; the server ends the meeting at the limit.
+ * - `checkin:prompt` (topic 'checkin'): a meeting with no time limit has run
+ *   4 hours. The host / co-hosts get "Keep meeting running"; if nobody answers
+ *   in 10 minutes the server ends it. `checkin:ok` closes the prompt for all.
+ * Only server packets (no participant) are trusted.
+ */
+const MeetingTimeGuard = ({ room, token, canConfirm }: { room: string; token: string; canConfirm: boolean }) => {
+  const lkRoom = useRoomContext();
+  const [timeLeft, setTimeLeft] = useState<{ endsAt: number } | null>(null);
+  const [checkin, setCheckin] = useState<{ closesAt: number } | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onData = (payload: Uint8Array, participant?: unknown, _kind?: unknown, topic?: string) => {
+      if (participant || (topic !== 'time' && topic !== 'checkin')) return;
+      try {
+        const data = JSON.parse(new TextDecoder().decode(payload));
+        if (data?.type === 'time:warning') {
+          const endsAt = data.endsAt ? Date.parse(data.endsAt) : Date.now() + (Number(data.minutesLeft) || 5) * 60000;
+          setTimeLeft({ endsAt });
+        } else if (data?.type === 'checkin:prompt') {
+          setError(null);
+          setCheckin({ closesAt: Date.now() + (Number(data.closesInMin) || 10) * 60000 });
+        } else if (data?.type === 'checkin:ok') {
+          setCheckin(null);
+        }
+      } catch { /* ignore malformed */ }
+    };
+    lkRoom.on(RoomEvent.DataReceived, onData);
+    return () => { lkRoom.off(RoomEvent.DataReceived, onData); };
+  }, [lkRoom]);
+
+  useEffect(() => {
+    if (!timeLeft && !checkin) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [timeLeft, checkin]);
+
+  const keepRunning = async () => {
+    if (sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/v1/meeting/checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-LiveKit-Token': token },
+        body: JSON.stringify({ room_id: room }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d?.success) throw new Error(d?.message || 'Could not confirm. Please try again.');
+      setCheckin(null);
+    } catch (e: any) {
+      setError(e?.message || 'Could not confirm. Please try again.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const mmss = (ms: number) => {
+    const t = Math.max(0, Math.ceil(ms / 1000));
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  };
+
+  return (
+    <>
+      {timeLeft && timeLeft.endsAt > now && (
+        <div role="status" data-testid="time-warning"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] rounded-full bg-slate-900/95 border border-amber-400/60 px-4 py-2 text-sm text-white shadow-xl">
+          This meeting ends in {mmss(timeLeft.endsAt - now)} (your plan&apos;s time limit).{' '}
+          <a href="/plans" target="_blank" rel="noreferrer" className="underline text-amber-300">Upgrade for longer meetings</a>
+        </div>
+      )}
+      {checkin && (
+        <div role="alertdialog" aria-modal="true" aria-labelledby="checkin-title" data-testid="checkin-prompt"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-white/15 p-6 text-white shadow-2xl">
+            <h2 id="checkin-title" className="text-lg font-semibold">Is this meeting still going?</h2>
+            <p className="mt-2 text-sm text-white/80">
+              {canConfirm
+                ? `It has been running for 4 hours. Keep it running, or it will end in ${mmss(checkin.closesAt - now)}.`
+                : `It has been running for 4 hours. The host needs to confirm, or it will end in ${mmss(checkin.closesAt - now)}.`}
+            </p>
+            {error && <p className="mt-2 text-sm text-red-300">{error}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              {canConfirm ? (
+                <button type="button" onClick={keepRunning} disabled={sending}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500 disabled:opacity-60">
+                  {sending ? 'Confirming…' : 'Keep meeting running'}
+                </button>
+              ) : (
+                <button type="button" onClick={() => setCheckin(null)}
+                  className="rounded-lg bg-white/10 px-4 py-2 text-sm font-medium hover:bg-white/20">
+                  OK
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
 const GoogleMeetLayout = ({ room, onLeave, userId, token }: { room: string, onLeave: () => void, userId?: string, token: string }) => {
   const { localParticipant } = useLocalParticipant();
   const lkRoom = useRoomContext();
@@ -3726,6 +3899,10 @@ const GoogleMeetLayout = ({ room, onLeave, userId, token }: { room: string, onLe
   // Defaults to 'worship' until role lookup lands so we don't strip controls
   // for an instant before the server responds.
   const [roomMode, setRoomMode] = useState<'worship' | 'business' | 'hybrid'>('worship');
+  // Workspace branding (owner's plan includes custom branding) and whether the
+  // plan shows the "Powered by SingAlong Connect" footer.
+  const [branding, setBranding] = useState<{ logoUrl: string | null; primaryColor: string | null; accentColor: string | null } | null>(null);
+  const [poweredBy, setPoweredBy] = useState(true);
   const [roomWorkspaceId, setRoomWorkspaceId] = useState<string | null>(null);
   const isWorshipMode = roomMode === 'worship' || roomMode === 'hybrid';
   const isBusinessMode = roomMode === 'business' || roomMode === 'hybrid';
@@ -3770,6 +3947,8 @@ const GoogleMeetLayout = ({ room, onLeave, userId, token }: { room: string, onLe
       }
       if (Array.isArray(data?.cohosts)) setCohostIds(data.cohosts.filter((c: unknown) => typeof c === 'string'));
       setCanRecord(!!data?.canRecord);
+      setBranding(data?.branding && typeof data.branding === 'object' ? data.branding : null);
+      setPoweredBy(data?.poweredBy !== false);
     } catch (err) {
       console.error('role lookup failed', err);
     }
@@ -4571,6 +4750,25 @@ const GoogleMeetLayout = ({ room, onLeave, userId, token }: { room: string, onLe
   return (
     <div className="meet-bg meet-root h-screen w-full flex flex-col overflow-hidden text-white">
       <MeetingIdleGuard room={room} token={token} />
+      <MeetingTimeGuard room={room} token={token} canConfirm={isHost} />
+      {(branding?.logoUrl || poweredBy) && (
+        <div className="pointer-events-none fixed top-3 left-3 z-40 flex items-center gap-2" data-testid="meeting-branding">
+          {branding?.logoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={branding.logoUrl}
+              alt="Organization logo"
+              className="h-8 max-w-[140px] object-contain rounded-md bg-black/30 p-1 border"
+              style={{ borderColor: branding.accentColor || 'transparent' }}
+            />
+          )}
+          {poweredBy && (
+            <span className="rounded-full bg-black/45 px-2.5 py-1 text-[11px] text-white/85">
+              Powered by SingAlong Connect
+            </span>
+          )}
+        </div>
+      )}
       {isLocalPresenting && (
         <div className="meet-status-overlay" role="status">
           <span className="meet-status-text">You’re presenting to everyone</span>
@@ -4847,6 +5045,11 @@ const GoogleMeetLayout = ({ room, onLeave, userId, token }: { room: string, onLe
   );
 };
 
+// Module-level so the Room isn't recreated on re-render.
+// adaptiveStream: only receive video at the size it's shown (and none for
+// hidden tiles). dynacast: stop sending simulcast layers nobody watches.
+const ROOM_OPTIONS = { adaptiveStream: true, dynacast: true };
+
 const LiveKitMeeting = ({ room, identity, userId, admitKey, onDisconnected }: LiveKitMeetingProps) => {
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -5006,8 +5209,11 @@ const LiveKitMeeting = ({ room, identity, userId, admitKey, onDisconnected }: Li
 
   return (
     <LiveKitRoom
-      video={true}
+      // Cameras start off; people turn theirs on. Keeps big rooms cheap and
+      // avoids surprise video on join.
+      video={false}
       audio={true}
+      options={ROOM_OPTIONS}
       token={token}
       serverUrl={process.env.NEXT_PUBLIC_LIVEKIT_URL || ''}
       onDisconnected={handleRoomDisconnected}

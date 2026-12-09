@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isIdString } from '@/lib/requestGuards';
 import connectDB from "@/lib/connnectDB";
 import roomModel from "@/lib/roomModel";
 import waitingRoomModel, { admittedExpiry } from "@/lib/waitingRoomModel";
@@ -18,6 +19,9 @@ import { isRoomHostOrCohost } from "@/lib/livekitAuth";
 export async function POST(req) {
     try {
         const { room_id, key, decision } = await req.json().catch(() => ({}));
+        if (!isIdString(room_id) || !isIdString(key)) {
+            return NextResponse.json({ success: false, message: 'Invalid room id or key' }, { status: 400 });
+        }
         if (!room_id || !key || !decision) {
             return NextResponse.json(
                 { success: false, message: 'room_id, key and decision are required' },

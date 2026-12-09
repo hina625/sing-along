@@ -1,3 +1,4 @@
+import storageObjectModel from "@/lib/storageObjectModel";
 import { NextResponse } from "next/server";
 import cloudinary from "cloudinary";
 import connectDB from "@/lib/connnectDB";
@@ -18,7 +19,7 @@ cloudinary.v2.config({
 async function clerkDisplayName(userId) {
     if (!userId) return null;
     try {
-        const u = await clerkClient.users.getUser(userId);
+        const u = await (await clerkClient()).users.getUser(userId);
         const n = `${u?.firstName || ''} ${u?.lastName || ''}`.trim() || u?.username || null;
         return n ? n.slice(0, 80) : null;
     } catch {
@@ -166,6 +167,8 @@ export const POST = async (req) => {
             fileSize: file?.fileSize ?? null,
             timestamp: new Date(),
         });
+        // The message now carries the file's bytes; stop counting the upload itself.
+        if (file) await storageObjectModel.updateMany({ url: file.fileUrl, kind: 'chat' }, { $set: { posted: true } });
 
         // Fan-out: when a file is shared, notify the room host (at most once
         // per room per minute). Plain-text chat messages don't notify.

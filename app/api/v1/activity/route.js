@@ -91,7 +91,7 @@ export async function GET(req) {
                 .lean(),
             canSeeDonations
                 ? donationModel
-                    .find(wsScope || { hostUserId: userId }, { receiptToken: 0, email: 0 })
+                    .find(wsScope || { hostUserId: userId }, { receiptToken: 0, email: 0, manageTokenHash: 0, customerProfileId: 0, paymentProfileId: 0 })
                     .sort({ timestamp: -1 })
                     .limit(perSource)
                     .lean()

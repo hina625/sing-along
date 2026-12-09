@@ -37,7 +37,7 @@ const features = [
     },
     {
         title: "Much More",
-        description: "Discover additional tools designed to support communication, automation, collaboration, scheduling, audience engagement, branding, and business growth.",
+        description: "Discover additional tools designed to support communication, collaboration, scheduling, audience engagement, branding, and business growth.",
         icon: Sparkles,
     }
 ];

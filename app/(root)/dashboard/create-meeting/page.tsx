@@ -1,6 +1,7 @@
 import MeetingTypeList from '@/components/MeetingTypeList';
 import PermissionGate from '@/components/PermissionGate';
 import Link from 'next/link';
+import { Suspense } from 'react';
 
 const Home = () => {
   const now = new Date();
@@ -17,7 +18,10 @@ const Home = () => {
         </div>
       </div>
 
-      <MeetingTypeList />
+      {/* MeetingTypeList reads useSearchParams(), which needs a Suspense boundary (Next 15+). */}
+      <Suspense fallback={null}>
+        <MeetingTypeList />
+      </Suspense>
     </section>
   );
 };

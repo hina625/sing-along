@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isWorkspaceAdmin } from "@/lib/permissions";
 import connectDB from "@/lib/connnectDB";
 import workspaceModel from "@/lib/workspaceModel";
 import workspaceMemberModel from "@/lib/workspaceMemberModel";
@@ -100,6 +101,26 @@ export async function GET(req) {
     }
 }
 
+/**
+ * Keep only valid branding fields: https logo URL, #rrggbb colours.
+ * Returns undefined when nothing usable was sent.
+ */
+function cleanBranding(branding) {
+    if (!branding || typeof branding !== 'object' || Array.isArray(branding)) return undefined;
+    const out = {};
+    const hex = /^#[0-9a-f]{6}$/i;
+    if (typeof branding.primaryColor === 'string' && hex.test(branding.primaryColor)) out.primaryColor = branding.primaryColor;
+    if (typeof branding.accentColor === 'string' && hex.test(branding.accentColor)) out.accentColor = branding.accentColor;
+    if (branding.logoUrl === null || branding.logoUrl === '') out.logoUrl = null;
+    else if (typeof branding.logoUrl === 'string') {
+        try {
+            const u = new URL(branding.logoUrl);
+            if (u.protocol === 'https:' && branding.logoUrl.length <= 500) out.logoUrl = u.toString();
+        } catch { /* not a URL */ }
+    }
+    return Object.keys(out).length ? out : undefined;
+}
+
 export async function POST(req) {
     try {
         const { userId: user_id, error } = requireUser(req);
@@ -137,7 +158,8 @@ export async function POST(req) {
             slug,
             mode: safeMode,
             ownerUserId: user_id,
-            branding: branding && typeof branding === 'object' && !Array.isArray(branding) ? branding : undefined,
+            // Custom branding is a Professional+ feature; the creator owns it.
+            branding: (await resolveUserPlan(user_id)).customBranding ? cleanBranding(branding) : undefined,
         });
 
         await workspaceMemberModel.create({
@@ -205,14 +227,31 @@ export async function PATCH(req) {
         if (!isObjectId(String(id))) return badRequest('Invalid id');
         await connectDB();
         // Authorize: user must be admin of the workspace.
-        const membership = await workspaceMemberModel.findOne({ workspaceId: id, userId: user_id }).lean();
-        if (!membership || membership.role !== 'admin') {
+        if (!(await isWorkspaceAdmin(String(id), user_id))) {
             return NextResponse.json({ success: false, message: 'Forbidden — admin only' }, { status: 403 });
         }
         const update = {};
         if (typeof name === 'string' && name.trim()) update.name = name.trim().slice(0, 80);
         if (mode && VALID_MODES.includes(mode)) update.mode = mode;
-        if (branding && typeof branding === 'object' && !Array.isArray(branding)) update.branding = { ...branding };
+        const cleaned = cleanBranding(branding);
+        if (cleaned) {
+            // Custom branding follows the workspace OWNER's plan.
+            const ws = await workspaceModel.findById(id, { ownerUserId: 1, branding: 1 }).lean();
+            const ownerPlan = await resolveUserPlan(ws?.ownerUserId);
+            if (!ownerPlan.customBranding) {
+                return NextResponse.json(
+                    { success: false, code: 'plan_custom_branding', message: `Custom branding isn't included in the ${ownerPlan.title} plan. Upgrade to Professional to use it.` },
+                    { status: 402 }
+                );
+            }
+            const current = ws?.branding || {};
+            update.branding = {
+                logoUrl: current.logoUrl ?? null,
+                primaryColor: current.primaryColor || '#5A2D82',
+                accentColor: current.accentColor || '#D4AF37',
+                ...cleaned,
+            };
+        }
 
         const updated = await workspaceModel.findByIdAndUpdate(id, update, { new: true });
         return NextResponse.json({ success: true, workspace: updated }, { status: 200 });

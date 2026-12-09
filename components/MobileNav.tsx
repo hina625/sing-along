@@ -149,7 +149,7 @@ const MobileNav = () => {
                     <div className='flex flex-col'>
                       <span className='text-[10px] uppercase tracking-wider text-white/60'>Plan</span>
                       <h4 className='text-white font-semibold text-lg mb-0'>{viewerPlan.title}</h4>
-                      <p className='text-white/55 text-xs m-0'>{viewerPlan.price ? `$${viewerPlan.price}/month` : 'Free'}</p>
+                      <p className='text-white/55 text-xs m-0'>{viewerPlan.price ? `$${viewerPlan.price}/30 days` : 'Free'}</p>
                     </div>
                     <SheetClose asChild>
                       <Link href={'/plans'} className='shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold text-deep-gold border border-deep-gold/50 hover:bg-deep-gold/10 transition-colors'>Upgrade</Link>

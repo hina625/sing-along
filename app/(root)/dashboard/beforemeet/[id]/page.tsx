@@ -5,7 +5,7 @@ import { IoMdShareAlt } from "react-icons/io";
 import { useUser } from '@clerk/nextjs';
 import { useToast } from '@/components/ui/use-toast';
 import MeetingModal from '@/components/MeetingModal';
-import { useRouter } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import {
     EmailShareButton,
     EmailIcon,
@@ -31,9 +31,6 @@ interface TypeParams {
     id: string
 }
 
-interface PropsType {
-    params: TypeParams
-}
 
 interface MeetingInfoLite {
     title: string | null;
@@ -42,7 +39,9 @@ interface MeetingInfoLite {
     endTime: string | null;
 }
 
-const BeforeMeetPage = ({ params }: PropsType) => {
+const BeforeMeetPage = () => {
+  // Route params come from useParams(): since Next 15 the `params` prop is a Promise.
+  const params = useParams<{ id: string }>() as TypeParams;
     const { user } = useUser()
     const { toast } = useToast();
     const [open, setOpen] = useState(false);

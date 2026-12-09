@@ -1,9 +1,11 @@
 const { NextResponse } = require("next/server")
 import connectDB from '@/lib/connnectDB'
+import { isIdString } from '@/lib/requestGuards';
 import roomModel from '@/lib/roomModel';
 import sendEmail from '@/lib/sendEmail'
 import { clerkClient } from '@clerk/nextjs/server';
 import { requireUser, isRoomHost, forbidden } from '@/lib/auth';
+import { SITE_URL } from '@/lib/siteUrl';
 
 /**
  * POST /api/v1/send-invitation  { room_id, emails: string[] }
@@ -39,6 +41,7 @@ export const POST = async (req) => {
         if (error) return error;
 
         const { room_id, emails } = await req.json().catch(() => ({}));
+        if (!isIdString(room_id)) return NextResponse.json({ success: false, message: 'Invalid room id' }, { status: 400 });
         if (!room_id || !Array.isArray(emails)) {
             return NextResponse.json({ success: false, message: 'room_id and emails are required' }, { status: 400 });
         }
@@ -81,7 +84,7 @@ export const POST = async (req) => {
 
         let senderName = '';
         try {
-            const userdetail = await clerkClient.users.getUser(userId);
+            const userdetail = await (await clerkClient()).users.getUser(userId);
             senderName = `${userdetail.firstName || ''} ${userdetail.lastName || ''}`.trim();
         } catch { /* fall back to a generic sign-off */ }
 
@@ -96,7 +99,7 @@ I hope this message finds you well! I would like to invite you to a meeting.
 Meeting Details:
 
 Date: ${formatDate(dateForEmail)}
-Link: ${process.env.NEXT_PUBLIC_BASE_URL}/meeting/${room_id}
+Link: ${SITE_URL}/meeting/${room_id}
 
 Your insights and contributions would be greatly valued, and I believe this meeting will be beneficial for all participants.
 

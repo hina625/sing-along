@@ -35,7 +35,7 @@ export async function GET(req) {
         // Resolve host's first name (best-effort; Clerk sometimes throws if user is deleted).
         let hostFirstName = null;
         try {
-            const host = await clerkClient.users.getUser(room.user_id);
+            const host = await (await clerkClient()).users.getUser(room.user_id);
             hostFirstName = host?.firstName || null;
         } catch {
             /* ignore */

@@ -3,7 +3,8 @@ import connectDB from "@/lib/connnectDB";
 import roomModel from "@/lib/roomModel";
 import { getCallerId, isRoomHost } from "@/lib/auth";
 import { requireParticipant } from "@/lib/livekitAuth";
-import { canRecord, isRecordingConfigured, resolveBillingUserId } from "@/lib/planLimits";
+import { canRecord, isRecordingConfigured, resolveBillingUserId, resolveUserPlan } from "@/lib/planLimits";
+import workspaceModel from "@/lib/workspaceModel";
 
 /**
  * GET /api/v1/room-role?room_id=...
@@ -22,6 +23,10 @@ import { canRecord, isRecordingConfigured, resolveBillingUserId } from "@/lib/pl
  *               workspace viewer); [] otherwise.
  *   workspaceId — same participant rule; null otherwise.
  *   canRecord — hosts only: plan includes recording AND storage is configured
+ *   branding  — participants: the workspace's logo/colours when the owner's
+ *               plan includes custom branding, else null
+ *   poweredBy — true when the plan paying for the room shows the
+ *               "SingAlong Connect" footer (brandedFooter)
  */
 export const GET = async (req) => {
     try {
@@ -52,9 +57,24 @@ export const GET = async (req) => {
             ? { participant: true }
             : await requireParticipant(req, room_id, { room, allowViewers: true, allowEnded: true });
 
+        const billingPlan = await resolveUserPlan(await resolveBillingUserId(room));
+        let branding = null;
+        if (participant && room.workspaceId && billingPlan.customBranding) {
+            const ws = await workspaceModel.findById(room.workspaceId, { branding: 1 }).lean();
+            if (ws?.branding) {
+                branding = {
+                    logoUrl: ws.branding.logoUrl || null,
+                    primaryColor: ws.branding.primaryColor || null,
+                    accentColor: ws.branding.accentColor || null,
+                };
+            }
+        }
+
         return NextResponse.json({
             success: true,
             role,
+            branding,
+            poweredBy: billingPlan.brandedFooter !== false,
             isHost,
             mode: room.mode || 'worship',
             workspaceId: participant ? (room.workspaceId || null) : null,

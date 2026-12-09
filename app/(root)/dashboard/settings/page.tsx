@@ -20,13 +20,15 @@ const WORKSPACE_MODES: Array<{ value: 'worship' | 'business' | 'community'; labe
 
 const SettingsPage = () => {
   const { user, isLoaded } = useUser();
-  const { subscription, details } = useContext(subscriptionContext);
+  const { subscription, details, renewalProblem } = useContext(subscriptionContext);
   const { activeWorkspace, refresh: refreshWorkspaces } = useContext(WorkspaceContext);
   const { toast } = useToast();
 
   const [firstName, setFirstName] = useState(user?.firstName || '');
   const [lastName, setLastName] = useState(user?.lastName || '');
   const [updating, setUpdating] = useState(false);
+  const [cancellingRenew, setCancellingRenew] = useState(false);
+  const [autoRenewCancelled, setAutoRenewCancelled] = useState(false);
 
   // Workspace editing state — admin-only.
   const isWorkspaceAdmin = activeWorkspace?.myRole === 'admin';
@@ -95,6 +97,33 @@ const SettingsPage = () => {
   const isFreePlan = !currentPlan.price;
   const isYearly = !isFreePlan && details?.billing === 'yearly' && !!currentPlan.yearlyPrice;
   const renewsOn = !isFreePlan && details?.subscription_expire ? new Date(details.subscription_expire) : null;
+  const hasRenewDate = !!renewsOn && !isNaN(renewsOn.getTime());
+  const autoRenewOn = !isFreePlan && !!details?.auto_renew && !autoRenewCancelled;
+  // A scheduled downgrade: the next charge is for the new plan.
+  const pendingPlan = details?.pending_plan ? getPlan(details.pending_plan) : null;
+  const pendingYearly = details?.pending_billing === 'yearly' && !!pendingPlan?.yearlyPrice;
+  const changeOn = details?.pending_effective_at ? new Date(details.pending_effective_at) : null;
+  const nextPlan = pendingPlan || currentPlan;
+  const nextYearly = pendingPlan ? pendingYearly : isYearly;
+  const periodDays = nextYearly ? 365 : 30;
+
+  const handleCancelAutoRenew = async () => {
+    if (!window.confirm(`Turn off auto-renew? Your plan stays active until ${hasRenewDate ? renewsOn!.toLocaleDateString() : 'the end of this period'} and will not be charged again.`)) return;
+    try {
+      setCancellingRenew(true);
+      await axios.delete('/api/v1/subscription/auto-renew');
+      setAutoRenewCancelled(true);
+      toast({ title: 'Auto-renew is off', description: 'Your plan stays active until the end of the period you paid for.' });
+    } catch (error: any) {
+      toast({
+        title: 'Could not turn off auto-renew',
+        description: error?.response?.data?.message || 'Please try again in a few minutes.',
+        variant: 'destructive',
+      });
+    } finally {
+      setCancellingRenew(false);
+    }
+  };
 
   const handleUpdateProfile = async () => {
     try {
@@ -209,13 +238,13 @@ const SettingsPage = () => {
                 <p className='text-orange-400 text-xs sm:text-sm font-medium'>
                   {isFreePlan
                     ? 'Free plan'
-                    : `Active Subscription${renewsOn && !isNaN(renewsOn.getTime()) ? ` · renews ${renewsOn.toLocaleDateString()}` : ''}`}
+                    : `Active Subscription${hasRenewDate ? ` · ${autoRenewOn ? 'renews' : 'ends'} ${renewsOn!.toLocaleDateString()}` : ''}`}
                 </p>
               </div>
               <div className='bg-orange-500 text-white px-3 py-1.5 rounded-full font-bold text-base sm:text-lg'>
                 {isFreePlan ? 'Free' : isYearly
                   ? <>${currentPlan.yearlyPrice}<span className='text-xs font-normal'>/yr</span></>
-                  : <>${currentPlan.price}<span className='text-xs font-normal'>/mo</span></>}
+                  : <>${currentPlan.price}<span className='text-xs font-normal'>/30 days</span></>}
               </div>
             </div>
 
@@ -233,6 +262,58 @@ const SettingsPage = () => {
                   ))}
                 </ul>
               </div>
+
+              {renewalProblem && (
+                <div className='bg-red-500/15 p-4 rounded-xl border border-red-400/40'>
+                  <h4 className='text-sm sm:text-base font-bold mb-1'>Your last renewal payment failed</h4>
+                  <p className='text-white/80 text-[10px] sm:text-xs mb-3'>Update your card to restore your plan.</p>
+                  <Link href="/dashboard/billing" className='inline-block text-orange-400 text-xs sm:text-sm font-bold hover:text-orange-300 transition-colors'>
+                    Update card &rarr;
+                  </Link>
+                </div>
+              )}
+
+              {autoRenewOn && pendingPlan && (
+                <div className='bg-white/5 p-4 rounded-xl border border-orange-400/40'>
+                  <h4 className='text-sm sm:text-base font-bold mb-1'>
+                    Changes to {pendingPlan.title}{changeOn && !isNaN(changeOn.getTime()) ? ` on ${changeOn.toLocaleDateString()}` : ''}
+                  </h4>
+                  <p className='text-white/60 text-[10px] sm:text-xs mb-3'>
+                    You keep {currentPlan.title} until then. Changed your mind? Pay for your next {currentPlan.title} period now and the change is cancelled.
+                  </p>
+                  <Link
+                    href={`/checkout?plan=${encodeURIComponent(subscription)}&billing=${isYearly ? 'yearly' : 'monthly'}`}
+                    className='inline-block text-orange-500 text-xs sm:text-sm font-bold hover:text-orange-400 transition-colors'
+                  >
+                    Keep {currentPlan.title} &rarr;
+                  </Link>
+                </div>
+              )}
+
+              {!isFreePlan && (
+                <div className='bg-white/5 p-4 rounded-xl border border-white/10'>
+                  <h4 className='text-sm sm:text-base font-bold mb-1'>Auto-renew: {autoRenewOn ? 'On' : 'Off'}</h4>
+                  <p className='text-white/60 text-[10px] sm:text-xs mb-3'>
+                    {autoRenewOn
+                      ? `You'll be charged $${nextYearly ? nextPlan.yearlyPrice : nextPlan.price} every ${periodDays} days${hasRenewDate ? `, next on ${renewsOn!.toLocaleDateString()}` : ''}.`
+                      : `Your plan ends${hasRenewDate ? ` on ${renewsOn!.toLocaleDateString()}` : ' at the end of this period'}. Buy it again from Plans to keep it.`}
+                  </p>
+                  {autoRenewOn && (
+                    <Link href="/dashboard/billing" className='mr-4 text-orange-500 text-xs sm:text-sm font-bold hover:text-orange-400 transition-colors'>
+                      Update card
+                    </Link>
+                  )}
+                  {autoRenewOn && (
+                    <button
+                      onClick={handleCancelAutoRenew}
+                      disabled={cancellingRenew}
+                      className='text-orange-500 text-xs sm:text-sm font-bold hover:text-orange-400 transition-colors disabled:opacity-50'
+                    >
+                      {cancellingRenew ? 'Turning off...' : 'Turn off auto-renew'}
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className='bg-white/5 p-4 rounded-xl border border-white/10'>
                 <h4 className='text-sm sm:text-base font-bold mb-1'>Need more features?</h4>

@@ -41,7 +41,9 @@ export async function GET(req) {
             if (denied) return denied;
             scope = { workspaceId: new mongoose.Types.ObjectId(workspaceId) };
         } else {
-            scope = { $or: [{ hostUserId: userId }, { donorUserId: userId }] };
+            // Workspace gifts are only visible through the workspace report
+            // (donations:view), even to the person recorded as host.
+            scope = { $or: [{ hostUserId: userId, workspaceId: null }, { donorUserId: userId }] };
         }
 
         const now = new Date();
@@ -62,7 +64,10 @@ export async function GET(req) {
 
         // ---- Active recurring subscriptions ----
         const recurringRows = await donationModel
-            .find({ ...scope, isRecurring: true, status: { $in: ['pending', 'succeeded'] }, cancelledAt: null }, { receiptToken: 0 })
+            .find({
+                ...scope, isRecurring: true, subscriptionId: { $type: 'string' }, status: { $in: ['pending', 'succeeded'] }, cancelledAt: null,
+                arbStatus: { $nin: ['suspended', 'canceled', 'cancelled', 'terminated', 'expired'] },
+            }, { receiptToken: 0, manageTokenHash: 0, customerProfileId: 0, paymentProfileId: 0 })
             .sort({ timestamp: -1 })
             .lean();
 
@@ -75,7 +80,7 @@ export async function GET(req) {
 
         // ---- Recent transactions ----
         const recent = await donationModel
-            .find(scope, { receiptToken: 0 })
+            .find(scope, { receiptToken: 0, manageTokenHash: 0, customerProfileId: 0, paymentProfileId: 0 })
             .sort({ timestamp: -1 })
             .limit(50)
             .lean();

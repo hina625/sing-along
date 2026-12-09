@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isWorkspaceAdmin } from "@/lib/permissions";
 import connectDB from "@/lib/connnectDB";
 import workspaceModel from "@/lib/workspaceModel";
 import workspaceMemberModel from "@/lib/workspaceMemberModel";
@@ -16,9 +17,11 @@ import { badRequest, isObjectId, serverError } from "@/lib/requestGuards";
  * stored shape. Stored layout is { [role]: { [resourceKey]: { view, manage } } }.
  */
 
+// Effective admin: extra admins stop counting when the owner's plan drops
+// below Business (see lib/permissions.js effectiveMembership).
 async function isAdmin(workspaceId, userId) {
-    const m = await workspaceMemberModel.findOne({ workspaceId, userId }).lean();
-    return m && m.role === 'admin';
+    if (!isObjectId(String(workspaceId || ''))) return false;
+    return isWorkspaceAdmin(String(workspaceId), userId);
 }
 
 export async function GET(req) {

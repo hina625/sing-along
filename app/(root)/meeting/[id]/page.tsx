@@ -4,13 +4,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useUser } from '@clerk/nextjs';
 import axios from 'axios';
 import { useToast } from '@/components/ui/use-toast';
-import { useRouter } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { Mic2, Calendar, User as UserIcon, Lock, Globe, AlertTriangle, Clock, Hourglass } from 'lucide-react';
 import LiveKitMeeting from '@/components/LiveKitMeeting';
 import Loader from '@/components/Loader';
 
 interface TypeParams { id: string }
-interface PropsType { params: TypeParams }
 
 interface CountdownTimerProps { endTime: string }
 
@@ -72,9 +71,11 @@ const MODE_LABEL: Record<string, { eyebrow: string; pill: string; emoji: string 
   hybrid:   { eyebrow: 'Live gathering', pill: 'Gathering', emoji: '🌍' },
 };
 
-type WaitState = 'idle' | 'waiting' | 'admitted' | 'denied';
+type WaitState = 'idle' | 'waiting' | 'admitted' | 'denied' | 'expired';
 
-const MeetingPage = ({ params }: PropsType) => {
+const MeetingPage = () => {
+  // Route params come from useParams(): since Next 15 the `params` prop is a Promise.
+  const params = useParams<{ id: string }>() as TypeParams;
   const [guestName, setGuestName] = useState('');
   const [signedInName, setSignedInName] = useState('');
   const [joining, setJoining] = useState(false);
@@ -172,8 +173,11 @@ const MeetingPage = ({ params }: PropsType) => {
           `/api/v1/waiting-room?room_id=${encodeURIComponent(params.id)}&key=${encodeURIComponent(admitKey)}`,
           { cache: 'no-store' }
         );
-        const data = await res.json();
-        if (cancelled || !data?.success) return;
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        // 404: the request expired or the meeting was ended and removed.
+        if (res.status === 404) { setWaitState('expired'); return; }
+        if (!data?.success) return;
         if (data.status === 'admitted') setWaitState('admitted');
         else if (data.status === 'denied') setWaitState('denied');
       } catch {
@@ -344,7 +348,7 @@ const MeetingPage = ({ params }: PropsType) => {
             <h3>Waiting for the host to let you in</h3>
             <p>
               {info.hostFirstName ? `${info.hostFirstName} has been notified` : 'The host has been notified'} that{' '}
-              <span className="font-medium">{identity}</span> is here. You'll join automatically once approved.
+              <span className="font-medium">{identity}</span> is here. You&apos;ll join automatically once approved.
             </p>
             <button
               type="button"
@@ -352,6 +356,19 @@ const MeetingPage = ({ params }: PropsType) => {
               onClick={() => { setWaitState('idle'); setAdmitKey(null); }}
             >
               Cancel
+            </button>
+          </div>
+        ) : waitState === 'expired' ? (
+          <div className="join-state-error">
+            <AlertTriangle size={28} className="text-[#F57C00]" />
+            <h3>Your request to join has expired</h3>
+            <p>The meeting may have ended. Check with the host, then try again.</p>
+            <button
+              type="button"
+              className="hero-quick-link hero-quick-link-gold mt-2"
+              onClick={() => { setWaitState('idle'); setAdmitKey(null); }}
+            >
+              Try again
             </button>
           </div>
         ) : waitState === 'denied' ? (
@@ -370,7 +387,7 @@ const MeetingPage = ({ params }: PropsType) => {
         ) : info.isScheduledForFuture ? (
           <div className="join-state-soon">
             <h3>Service starts {info.scheduleTime ? new Date(info.scheduleTime).toLocaleString() : 'soon'}</h3>
-            <p>You're early — refresh closer to the start time, or join now to test your audio &amp; video.</p>
+            <p>You&apos;re early — refresh closer to the start time, or join now to test your audio &amp; video.</p>
             {user ? (
               <>
                 <div className="join-guest-form" style={{ marginBottom: 0 }}>

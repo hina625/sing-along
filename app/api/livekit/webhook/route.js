@@ -98,13 +98,13 @@ export async function POST(req) {
             const statusMap = {
                 0: 'starting',
                 1: 'recording',
-                2: 'recording',
+                2: 'ending',
                 3: 'completed',
                 4: 'failed',
                 5: 'aborted',
                 EGRESS_STARTING: 'starting',
                 EGRESS_ACTIVE: 'recording',
-                EGRESS_ENDING: 'recording',
+                EGRESS_ENDING: 'ending',
                 EGRESS_COMPLETE: 'completed',
                 EGRESS_FAILED: 'failed',
                 EGRESS_ABORTED: 'aborted',
@@ -121,6 +121,10 @@ export async function POST(req) {
             if (fileResult?.location) {
                 update.fileUrl = fileResult.location;
             }
+            if (fileResult?.size != null) {
+                const size = Number(fileResult.size);
+                if (Number.isFinite(size) && size > 0) update.sizeBytes = size;
+            }
             if (fileResult?.duration) {
                 // duration is reported in nanoseconds (BigInt) by LiveKit; convert to seconds.
                 const durNs = typeof fileResult.duration === 'bigint'
@@ -131,8 +135,19 @@ export async function POST(req) {
                 }
             }
 
+            // Webhooks can arrive out of order: a late STARTING/ACTIVE/ENDING must
+            // never reopen a recording that already finished (that would show
+            // REC forever and block new recordings in the room).
+            const TERMINAL = ['completed', 'failed', 'aborted'];
+            const isTerminal = TERMINAL.includes(mapped);
+            if (mapped === 'ending') { // stop requested; file is being finalised
+                update.status = 'completed';
+                update.endedAt = new Date();
+            }
             const updated = await recordingModel.findOneAndUpdate(
-                { egressId: info.egressId },
+                isTerminal
+                    ? { egressId: info.egressId }
+                    : { egressId: info.egressId, status: { $nin: TERMINAL } },
                 update,
                 { new: true }
             );
