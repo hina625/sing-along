@@ -191,6 +191,24 @@ describe('payment config for the browser and app', () => {
     expect(res.json).toMatchObject({ apiLoginId: 'test', clientKey: 'pub_client_key', environment: 'sandbox', dataDescriptor: 'COMMON.ACCEPT.INAPP.PAYMENT' });
     expect(res.json.acceptJsUrl).toBe('https://jstest.authorize.net/v1/Accept.js');
     expect(JSON.stringify(res.json)).not.toMatch(/transaction/i);
+    expect(res.json.mode).toBe('token');
+  });
+  it('falls back to direct card fields when raw cards are allowed and there is no client key', async () => {
+    process.env.ALLOW_RAW_CARD_PAYMENTS = '1';
+    const res = await call(await route('v1/payment/config'), 'GET');
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ mode: 'direct', clientKey: null });
+    expect(JSON.stringify(res.json)).not.toMatch(/transaction/i);
+  });
+  it('direct mode: the website form body (2-digit year) charges the card', async () => {
+    process.env.ALLOW_RAW_CARD_PAYMENTS = '1';
+    gateway();
+    const yy = String((new Date().getFullYear() + 2) % 100);
+    const body = { cardNumber: '4111111111111111', expiryMonth: '12', expiryYear: yy, cvv: '123', cardLast4: '1111', cardExpiry: `12/${yy}`, amount: 10, ...DONOR };
+    const res = await call(await route('v1/donate'), 'POST', { body });
+    expect(res.status).toBe(200);
+    const cc = log('CreateTransactionController').at(-1)?.createTransactionRequest?.transactionRequest?.payment?.creditCard;
+    expect(cc?.cardNumber).toBe('4111111111111111');
   });
 });
 
