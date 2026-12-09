@@ -43,13 +43,13 @@ function withHttpsForwarding(req: NextRequest): NextRequest {
   const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim();
   if (proto === 'https') return req;
 
+  // Only the headers change. Keep req.url as is: Clerk passes auth state on by
+  // rewriting to req.url, and an https://localhost URL there makes Next proxy
+  // the request out to that address (every page 500s).
   const headers = new Headers(req.headers);
   headers.set('x-forwarded-proto', 'https');
   headers.set('x-forwarded-port', '443');
-  const url = new URL(req.url);
-  url.protocol = 'https:';
-  url.port = '';
-  return new NextRequest(url, { headers, method: req.method });
+  return new NextRequest(req.url, { headers, method: req.method });
 }
 
 export default function middleware(req: NextRequest, event: NextFetchEvent) {
