@@ -69,6 +69,7 @@ import Link from 'next/link';
 import TwoButtonModel from '@/components/TwoButtonModel';
 import HomeNavbar from '@/components/home/HomeNavbar';
 import HomeFooter from '@/components/home/HomeFooter';
+import SiteAds from '@/components/ads/SiteAds';
 import PlanCard, { PlanButton } from '@/components/home/PlanCard';
 import { Eyebrow, Gold, GoldDefs, IconTile, SectionTitle, Swoosh, homeFont } from '@/components/home/HomeShared';
 import { SITE_URL } from '@/lib/siteUrl';
@@ -664,6 +665,8 @@ const HomePage = () => {
           </div>
         </div>
       </section>
+
+      <SiteAds placement="sa_home" count={2} className="bg-[#F5F8FD] px-4 py-10 md:px-14" />
 
       {/* ---------------- Products ---------------- */}
       <section className={`${sectionBg} py-16 md:py-20`}>

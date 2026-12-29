@@ -34,7 +34,7 @@ const Split = ({ image, alt, reverse = false, children }: { image: string; alt: 
 
 const ServicesPage = () => {
     return (
-        <SitePage>
+        <SitePage ads>
             <PageHero
                 eyebrow="Our services"
                 title={<>Global Services <br /><Gold>Without Limits</Gold></>}

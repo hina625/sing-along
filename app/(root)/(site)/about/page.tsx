@@ -18,7 +18,7 @@ const unique = [
 
 const AboutPage = () => {
     return (
-        <SitePage>
+        <SitePage ads>
             <PageHero
                 eyebrow="About us"
                 title={<>About <Gold>Us</Gold></>}

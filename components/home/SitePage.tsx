@@ -2,6 +2,7 @@ import React from 'react'
 import { ArrowRight } from 'lucide-react'
 import HomeNavbar from './HomeNavbar'
 import HomeFooter from './HomeFooter'
+import SiteAds from '@/components/ads/SiteAds'
 import { Eyebrow, Swoosh, homeFont } from './HomeShared'
 
 export const sectionCls = 'relative overflow-hidden bg-[#F5F8FD] py-[4rem] md:py-[5rem]'
@@ -10,10 +11,12 @@ export const cardCls = 'rounded-[26px] border border-[#E2EAF6] bg-white shadow-[
 
 // Light navy/gold shell for the public inner pages. Deliberately not wrapped in the
 // legacy `zeeshan` class, whose Bootstrap rules clash with Tailwind utilities.
-export const SitePage = ({ children }: { children: React.ReactNode }) => (
+// `ads` adds an ad row above the footer: never on checkout, donation or account pages.
+export const SitePage = ({ children, ads = false }: { children: React.ReactNode; ads?: boolean }) => (
   <div className={`home-v2 ${homeFont.variable} min-h-screen w-full overflow-x-hidden bg-[#F5F8FD]`}>
     <HomeNavbar />
     {children}
+    {ads && <SiteAds placement="sa_strip" count={2} className="px-[1rem] pb-[4rem] md:px-[3rem]" />}
     <HomeFooter />
   </div>
 )

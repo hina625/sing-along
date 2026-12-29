@@ -50,7 +50,7 @@ const steps = [
 
 const FeaturesPage = () => {
     return (
-        <SitePage>
+        <SitePage ads>
             <PageHero
                 eyebrow="Coming soon"
                 title={<>Explore Our Exciting Upcoming <Gold>Business Features</Gold></>}

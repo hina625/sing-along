@@ -16,7 +16,7 @@ const StepImage = ({ src, alt }: { src: string; alt: string }) => (
 
 const HowToUsePage = () => {
     return (
-        <SitePage>
+        <SitePage ads>
             <PageHero
                 eyebrow="How it works"
                 title={<>Master Your <br /><Gold>Performance</Gold></>}

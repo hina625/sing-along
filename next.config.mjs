@@ -31,6 +31,7 @@ function hostOf(url) {
 const isDev = process.env.NODE_ENV !== 'production';
 const clerkHost = clerkFrontendHost();
 const livekitHost = hostOf(process.env.NEXT_PUBLIC_LIVEKIT_URL);
+const adsHost = hostOf(process.env.NEXT_PUBLIC_ADS_API_URL);
 
 const uniq = (arr) => [...new Set(arr.filter(Boolean))];
 
@@ -88,6 +89,7 @@ const csp = {
     'https://storage.googleapis.com', // MediaPipe segmentation model
     'https://esm.sh',
     ...authorizeNetSources,
+    adsHost && `${isDev ? 'http' : 'https'}://${adsHost}`, // Ads Manager
     isDev && 'ws:',
   ]),
   'frame-src': uniq(["'self'", 'https://challenges.cloudflare.com', ...clerkSources, ...authorizeNetSources]),

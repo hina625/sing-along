@@ -27,6 +27,7 @@ import { WorkspaceContext } from '@/providers/WorkspaceProvider';
 import { ThemeContext } from '@/providers/ThemeProvider';
 import DailyVerseCard from '@/components/DailyVerseCard';
 import Loader from '@/components/Loader';
+import SiteAds from '@/components/ads/SiteAds';
 
 ChartJS.register(
   CategoryScale,
@@ -477,6 +478,8 @@ const DashboardPage = () => {
           </Link>
         </div>
       )}
+
+      <SiteAds placement="sa_dashboard" className="mx-auto w-full max-w-6xl px-4" />
     </section>
   );
 };

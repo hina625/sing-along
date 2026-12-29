@@ -37,7 +37,7 @@ const features = [
 
 export default function FeaturesPage() {
     return (
-        <SitePage>
+        <SitePage ads>
             <PageHero
                 eyebrow="Features"
                 title={<>Our <Gold>Features</Gold></>}
